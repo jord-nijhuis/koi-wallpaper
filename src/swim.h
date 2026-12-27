@@ -4,10 +4,13 @@
 #include <stdbool.h>
 #include <string.h>
 
-// Kinematics in pond coordinates (one unit = side length, y increases down).
+// Kinematics in pond coordinates (one unit = pond height, y increases down).
+// For a rectangular pond of width/height = aspect, x spans [.5-.5*aspect,
+// .5+.5*aspect] while all shapes keep their physical proportions.
 // The head steers, a constrained spine follows, and a muscular wave travels
 // down that spine. Only the deformed centerlines cross to the GPU.
 static uint32_t seed;
+static float aspect = 1.f;
 static uint32_t random32(void) {
     uint32_t v = (seed += 0x9e3779b9u);
     v = (v ^ (v >> 16)) * 0x7feb352du;
@@ -67,8 +70,9 @@ static void steer(Fish *fish, float dt) {
     Point forward = polar(fish->heading);
     if ((fish->goal_timer -= dt) <= 0 || norm(sub(fish->goal, p)) < .09f) {
         // Pick a new stretch of water, favoring the direction of travel.
+        float xmin = .5f - .5f * aspect, xmax = .5f + .5f * aspect;
         for (int n = 0; n < 12; n++) {
-            fish->goal = (Point){between(.07f, .93f), between(.07f, .93f)};
+            fish->goal = (Point){between(xmin + .07f, xmax - .07f), between(.07f, .93f)};
             Point leg = sub(fish->goal, p);
             if (norm(leg) > .26f && (n > 4 || dot(unit(leg), forward) > -.45f))
                 break;
@@ -101,8 +105,8 @@ static void steer(Fish *fish, float dt) {
         float weight = fmaxf(0, 1 - norm(away) / .195f);
         aim = add(aim, mul(unit(away), weight * 2.3f * (1 - fabsf(other->depth - fish->depth))));
     }
-    float wall = .132f;
-    Point bank = {fmaxf(0, wall - ahead.x) - fmaxf(0, ahead.x + wall - 1),
+    float wall = .132f, xmin = .5f - .5f * aspect, xmax = .5f + .5f * aspect;
+    Point bank = {fmaxf(0, xmin + wall - ahead.x) - fmaxf(0, ahead.x + wall - xmax),
                   fmaxf(0, wall - ahead.y) - fmaxf(0, ahead.y + wall - 1)};
     aim = add(aim, mul(bank, 20));
     float error = wrap(atan2f(aim.y, aim.x) - fish->heading);

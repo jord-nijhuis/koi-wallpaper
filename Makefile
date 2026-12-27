@@ -5,7 +5,7 @@ CFLAGS ?= -O3 -Wall -Wextra -Wpedantic
 PKGS := wayland-client wayland-egl egl glesv2 libpng
 PROTOCOLS := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
 SIM := src/swim.h src/excursion.h src/flight.h src/water.h
-GEN := build/layer build/viewporter build/fractional-scale
+GEN := build/layer build/viewporter build/fractional-scale build/xdg-output
 SOURCES := src/koi.c $(addsuffix .c,$(GEN)) build/xdg.c
 .DEFAULT_GOAL := koi
 .DELETE_ON_ERROR:
@@ -41,6 +41,10 @@ build/fractional-scale.c build/fractional-scale.h &: $(PROTOCOLS)/staging/fracti
 
 build/xdg.c: $(PROTOCOLS)/stable/xdg-shell/xdg-shell.xml | build
 	wayland-scanner private-code $< $@
+
+build/xdg-output.c build/xdg-output.h &: $(PROTOCOLS)/unstable/xdg-output/xdg-output-unstable-v1.xml | build
+	wayland-scanner client-header $< build/xdg-output.h
+	wayland-scanner private-code $< build/xdg-output.c
 
 build/test_swim: tests/test_swim.c $(SIM) Makefile | build
 	$(CC) -std=c11 $(CPPFLAGS) $(CFLAGS) -UNDEBUG -Isrc $< $(LDFLAGS) -lm $(LDLIBS) -o $@

@@ -264,3 +264,24 @@ The fish have flexible spines, the ripples reflect at the banks, and the
 renderer draws individual strokes at display resolution. See the
 [development guide](docs/development.md) for the code map, rendering details
 and tests.
+
+## Local patch: one full-desktop rectangular pond across all monitors
+
+This checkout widens the pond to fill the entire desktop (no square or black
+surround) and runs **one shared simulation** across every Wayland output.
+A single `koi` process creates one click-through layer surface per monitor,
+each showing its own viewport into the same pond, so the fish, ripples and
+plants swim continuously across monitor boundaries.
+
+- Run `./koi` (or `./koi --fps 30 --stats`) to fill all outputs with one pond.
+  `zxdg_output_manager_v1` supplies each monitor's logical position and size;
+  `wl_output.geometry` is the fallback.
+- `--grid N` sets the maximum simulation cells along the pond height
+  (32–512, default 160); higher is sharper but costs more GPU time.
+- `--output NAME` restricts the pond to one Wayland output by name (e.g.
+  `HDMI-A-1`, `DP-4`) or index; `./koi --check` lists available outputs.
+- `--size` now applies to `--square-only` and `--snapshot` only; `--desktop
+  WxH --snapshot FILE` renders a rectangular still of the whole canvas.
+- Excursions outside the pond are disabled because the pond covers the
+  surface. `--square-only` still shows a centered square over your wallpaper.
+- To discard this patch, run `git checkout -- . && make clean && make`.

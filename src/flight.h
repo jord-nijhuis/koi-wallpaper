@@ -15,6 +15,8 @@ static struct {
     float time, inbound, outbound, duration, rest, bend;
 } visit;
 
+// Map a coordinate from the original unit square into the wider pond.
+static float sx(float x) { return .5f + (x - .5f) * aspect; }
 static void plan_flight(float delay) {
     int pad, side;
     do
@@ -26,25 +28,29 @@ static void plan_flight(float delay) {
     visit.pad = pad;
     visit.side = side;
     const float *leaf = pads[pad];
+    float xmin = .5f - .5f * aspect, xmax = .5f + .5f * aspect;
+    float leaf_x = sx(leaf[0]);
     Point perch;
     do {
         float angle = leaf[3] + between(.44f, 5.84f);
         Point offset = mul(polar(angle), leaf[2] * between(.23f, .68f));
-        perch = (Point){leaf[0] + offset.x, leaf[1] + offset.y / 1.09f};
-    } while (perch.x < .06f || perch.x > .94f || perch.y > .94f ||
-             norm(sub(perch, (Point){.861f, .152f})) < .085f ||
-             norm(sub(perch, (Point){.638f, .313f})) < .069f ||
-             norm(sub(perch, (Point){.925f, .408f})) < .063f);
+        perch = (Point){leaf_x + offset.x, leaf[1] + offset.y / 1.09f};
+    } while (perch.x < xmin + .06f || perch.x > xmax - .06f || perch.y > .94f ||
+             norm(sub(perch, (Point){sx(.861f), .152f})) < .085f ||
+             norm(sub(perch, (Point){sx(.638f), .313f})) < .069f ||
+             norm(sub(perch, (Point){sx(.925f), .408f})) < .063f);
     visit.perch = perch;
     float u = between(.06f, .94f);
-    Point start = side < 2 ? (Point){side ? 1.14f + margin.x : -.14f - margin.x,
-                                     u * (1 + 2 * margin.y) - margin.y}
-                           : (Point){u * (1 + 2 * margin.x) - margin.x,
-                                     side == 2 ? -.14f - margin.y : 1.14f + margin.y};
+    Point start = side < 2
+                      ? (Point){side ? xmax + .14f + margin.x : xmin - .14f - margin.x,
+                                u * (1 + 2 * margin.y) - margin.y}
+                      : (Point){xmin + u * (xmax - xmin + 2 * margin.x) - margin.x,
+                                side == 2 ? -.14f - margin.y : 1.14f + margin.y};
     Point dir = visit.direction = unit(sub(perch, start));
     visit.inbound = norm(sub(perch, start));
     // Continue in the landing direction until beyond the opposite bank.
-    float dx = (dir.x > 0 ? 1.14f - perch.x : .14f + perch.x) + margin.x;
+    float dx = dir.x > 0 ? xmax + .14f + margin.x - perch.x
+                         : perch.x - (xmin - .14f - margin.x);
     float dy = (dir.y > 0 ? 1.14f - perch.y : .14f + perch.y) + margin.y;
     visit.outbound = fminf(dx / fmaxf(fabsf(dir.x), 1e-6f), dy / fmaxf(fabsf(dir.y), 1e-6f));
     visit.bend = between(-.21f, .21f);

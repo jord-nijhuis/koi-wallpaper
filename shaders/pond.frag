@@ -14,7 +14,12 @@ uniform vec4 spine[fishCount*15], traits[fishCount], dragon;
 uniform int visitors;
 bool traveling(int id){return (visitors & (1<<id))!=0;}
 uniform vec2 origin;
+uniform float aspect;
 const float pi=3.14159265;
+// Map a coordinate from the original unit square into the wider pond, and
+// map pond coordinates into the rectangular water heightmap's UV space.
+float sx(float x){return .5+(x-.5)*aspect;}
+vec2 waterUV(vec2 p){return vec2((p.x-(.5-.5*aspect))/aspect,p.y);}
 const vec2 lightDir=vec2(-.76,-.65);
 vec3 ink;
 vec4 brush;
@@ -36,7 +41,7 @@ void put(vec3 paint,vec4 shape,float alpha) {
 void sky(vec2 p) {
     warm=lighting.x;
     dusk=lighting.y;
-    sun=vec2(.29+.091*sin(.201*t),.185+.046*sin(.441*t));
+    sun=vec2(sx(.29+.091*sin(.201*t)),.185+.046*sin(.441*t));
     sunlight=bell((p-sun)/vec2(.385,.36));
     light=(.68+.69*sunlight)*(1.-.34*dusk);
 }
@@ -44,14 +49,15 @@ void sky(vec2 p) {
 // Its effect is visible through refraction and the reflected sky.
 vec2 disturbance;
 vec2 tilt(vec2 p) {
+    vec2 w=waterUV(p);
     vec2 dx=vec2(1./float(textureSize(heights,0).x),0.);
-    vec2 g=vec2(texture(heights,p+dx).r-texture(heights,p-dx).r,
-                texture(heights,p+dx.yx).r-texture(heights,p-dx.yx).r);
+    vec2 g=vec2(texture(heights,w+dx).r-texture(heights,w-dx).r,
+                texture(heights,w+dx.yx).r-texture(heights,w-dx.yx).r);
     return g*inversesqrt(.0625+dot(g,g));
 }
 void pond(vec2 p) {
     vec2 flow=noise4(p*6.+vec2(.18,-.22)*t).rg;
-    vec2 bankDistance=min(p,1.-p);
+    vec2 bankDistance=vec2(.5*aspect,.5)-abs(p-.5);
     float interior=smoothstep(0.,.045,min(bankDistance.x,bankDistance.y));
     disturbance=tilt(p+.016*flow*interior);
     vec2 q=p+flow*.023+.043*disturbance;
@@ -67,7 +73,7 @@ void pond(vec2 p) {
     float flecks=bell((ray+.49*fine.rg)*8.8);
     sparkle=sat((.61*glitter+flecks)*(.62+1.21*sunlight));
     float caustic=fade(.03,.27,abs(n.g+.42*fine.r));
-    float bank=bell((p-vec2(.065,.06))/vec2(.71,.83));
+    float bank=bell((p-vec2(sx(.065),.06))/vec2(.71*aspect,.83));
     float shimmer=(.5+.5*sin(q.x*19.+q.y*15.+flow.y*3.-t*.52));
     float sheen=focus*(.27+.68*sunlight)+.15*caustic*shimmer+.16*sunlight*shimmer;
     vec3 deep=vec3(.047,.192,.226);
@@ -242,19 +248,20 @@ void lotus(vec2 p,vec2 center,float radius,float opening,float phase) {
 }
 void willow(vec2 p) {
     if(p.y>.53)return;
+    float u=(p.x-(.5-.5*aspect))/aspect;
     // Suspended fronds. A breeze travels down the stem with a phase lag.
     for(int j=0;j<2;j++) {
         float h=p.y, idx=float(j);
-        float span=j==0?20.:17.;
-        float drift=.013*sin(13.*p.x+13.*h+.87*t+idx)*h+
-                    .012*sin(5.*p.x+1.25*t+idx)*h;
-        float x=(p.x-drift)*span+.43*idx;
+        float span=(j==0?20.:17.)*aspect;
+        float drift=(.013*sin(13.*u+13.*h+.87*t+idx)*h+
+                     .012*sin(5.*u+1.25*t+idx)*h)*aspect;
+        float x=(p.x-drift)*span+.43*idx*aspect;
         float strand=floor(x+.5);
         vec4 n=noise4(vec2(strand,31.+idx));
-        float len=(.394+.126*n.x)*fade(.03,.62,p.x)+.04;
-        if(p.x>.7)len=.052+.15*abs(n.g);
+        float len=(.394+.126*n.x)*fade(.03,.62,u)+.04;
+        if(u>.7)len=.052+.15*abs(n.g);
         if(j==1)len*=.51;
-        if(h>len || (p.x>.54 && p.x<.745))continue;
+        if(h>len || (u>.54 && u<.745))continue;
         float delta=(fract(x+.5)-.5)/span+.005*n.a;
         float row=h*64.+n.b;
         float alt=mod(floor(row),2.)*2.-1.;
@@ -266,12 +273,12 @@ void willow(vec2 p) {
         put(vec3(.33,.56,.18)*light,stroke(.96,.337,1.57,.21),stem);
         put(yellow*(.64+.34*light),stroke(.973,.425,alt*.916,.15),leaf);
     }
-    float edge=.062+.039*cos(5.96*p.x-.33)+.012*sin(21.*p.x)+.009*noise4(p*32.).a;
+    float edge=.062+.039*cos(5.96*u-.33)+.012*sin(21.*u)+.009*noise4(p*32.).a;
     float layer=fade(edge-.009,edge+.009,p.y);
     vec4 cloud=noise4(p*vec2(13.,7.)+vec2(.09*t,0));
     vec3 green=mix(vec3(.023,.215,.131),vec3(.49,.667,.249),
-                   sat(.48+.41*cos(p.x*4.)+.31*cloud.r-.33*p.y/edge));
-    float a=1.57+.46*sin(53.*p.x+.67*t)+.27*cloud.b;
+                   sat(.48+.41*cos(u*4.)+.31*cloud.r-.33*p.y/edge));
+    float a=1.57+.46*sin(53.*u+.67*t)+.27*cloud.b;
     put(green*(.72+.31*light),stroke(.99,.51,a,.13),layer);
 }
 
@@ -282,7 +289,7 @@ void petal(vec2 p) {
     if(a<0. || a>9.)return;
     float travel=sat(a/3.4);
     float drift=max(0.,a-3.4);
-    vec2 pos=mix(vec2(.817,.178),vec2(.50,.417),travel);
+    vec2 pos=mix(vec2(sx(.817),.178),vec2(sx(.50),.417),travel);
     pos+=vec2(.035,.025)*sin(vec2(5.3,8.9)*travel)*sin(pi*travel);
     pos+=vec2(-.024*drift,.023*drift+.011*sin(drift*2.));
     vec2 q=rot(p-pos,1.22+2.9*travel+.46*sin(4.3*a));
@@ -308,31 +315,20 @@ void main() {
     t=time;
     px=1./resolution;
     vec2 p=(gl_FragCoord.xy-origin)*px;
-    vec2 beyond=max(abs(p-.5)-.5,vec2(0));
-    bool outside=any(greaterThan(beyond,vec2(0)));
     sky(p);
-    if(outside) {
-        // Only the animals can cross the bank.
-        ink=vec3(0.);
-        brush=vec4(0.);
-        for(int i=fishCount-1;i>=0;i--)
-            if(traveling(i))fish(p,i);
-        dragonfly(p);
-        colors=vec4(ink,1.);
-        marks=brush;
-        return;
-    }
     pond(p);
     // Only submerged objects shift beneath the moving surface.
-    vec2 refracted=p+.012*disturbance*smoothstep(0.,.04,.5-max(abs(p.x-.5),abs(p.y-.5)));
+    vec2 halfSize=vec2(.5*aspect,.5);
+    vec2 bankDistance=halfSize-abs(p-.5);
+    vec2 refracted=p+.012*disturbance*smoothstep(0.,.04,min(bankDistance.x,bankDistance.y));
     for(int i=fishCount-1;i>=0;i--)fish(refracted,i);
     // Sparkles cross the fish but stop at the floating plants.
     put(mix(vec3(1.),vec3(1.,.87,.59),warm),stroke(.85,.79,0.,0.),sparkle*.91);
     for(int i=0;i<10;i++)lily(p,i);
     float cycle=.5-.5*cos(t*.298-.55+.36*sin(.137*t));
-    lotus(p,vec2(.861,.152),.095,1.,-.23);
-    lotus(p,vec2(.638,.313),.087,smoothstep(.25,.86,cycle),.73);
-    lotus(p,vec2(.925,.408),.084,.08,-.44);
+    lotus(p,vec2(sx(.861),.152),.095,1.,-.23);
+    lotus(p,vec2(sx(.638),.313),.087,smoothstep(.25,.86,cycle),.73);
+    lotus(p,vec2(sx(.925),.408),.084,.08,-.44);
     petal(p);
     dragonfly(p);
     willow(p);

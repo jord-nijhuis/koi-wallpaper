@@ -3,7 +3,7 @@ precision highp float;
 uniform sampler2D colors,marks;
 uniform vec3 canvas;
 uniform vec2 origin;
-uniform float pitch;
+uniform vec2 pitch;
 out vec4 color;
 void main() {
     vec2 pixel=vec2(gl_FragCoord.x,canvas.x-gl_FragCoord.y)-canvas.yz;
@@ -23,7 +23,7 @@ void main() {
     vec2 q=abs(vec2(dot(d,axis),dot(d,vec2(-axis.y,axis.x))));
     vec2 r=max(vec2(.025),m.xy*.5);
     float dist=mix(length(q/r),max(q.x/r.x,q.y/r.y),m.w)-1.;
-    float aa=.57/pitch;
+    float aa=.57/min(pitch.x,pitch.y);
     float coverage=1.-smoothstep(-aa,aa,dist*min(r.x,r.y));
     vec2 off=vec2(1.28,.8)/grid;
     vec3 haze=.25*(texture(colors,uv+off).rgb+texture(colors,uv-off).rgb+
