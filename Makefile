@@ -3,6 +3,7 @@ BINDIR ?= $(PREFIX)/bin
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O3 -Wall -Wextra -Wpedantic
 PKGS := wayland-client wayland-egl egl glesv2 libpng
+DBUS := $(shell $(PKG_CONFIG) --exists dbus-1 && echo dbus-1)
 PROTOCOLS := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
 SIM := src/swim.h src/excursion.h src/flight.h src/water.h
 GEN := build/layer build/viewporter build/fractional-scale build/xdg-output
@@ -15,8 +16,9 @@ all: koi
 
 koi: $(SOURCES) $(addsuffix .h,$(GEN)) $(SIM) build/pond.inc build/dots.inc Makefile
 	$(PKG_CONFIG) --print-errors --exists $(PKGS)
-	$(CC) -std=c11 $(CPPFLAGS) $(CFLAGS) -Ibuild $$($(PKG_CONFIG) --cflags $(PKGS)) \
-	    $(SOURCES) $(LDFLAGS) $$($(PKG_CONFIG) --libs $(PKGS)) -lm $(LDLIBS) -o $@
+	$(CC) -std=c11 $(CPPFLAGS) $(CFLAGS) $(if $(DBUS),-DHAVE_DBUS=1) -Ibuild \
+	    $$($(PKG_CONFIG) --cflags $(PKGS) $(DBUS)) \
+	    $(SOURCES) $(LDFLAGS) $$($(PKG_CONFIG) --libs $(PKGS) $(DBUS)) -lm $(LDLIBS) -o $@
 
 build:
 	mkdir -p $@

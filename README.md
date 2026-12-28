@@ -196,13 +196,16 @@ occasionally flies in and lands on a lily pad.
 
 ![Four renders of the pond in warm morning light, bright teal daylight, gold evening light and deep blue night](docs/lighting.png)
 
-| Morning · 06:30 | Day · 10:00–15:00 | Evening · 17:30 | Night · 19:30–05:00 |
+| Around sunrise | Midday | Around sunset | Night |
 | :---: | :---: | :---: | :---: |
 | Soft amber | Bright teal | Golden reflections | Deep blue |
 
-The colours fade between these points using your computer's local clock.
-The schedule stays the same year-round. Motion uses a separate clock, so a
-time zone change affects the light without skipping the fish forward.
+The colours follow **your KDE sunrise and sunset**: Koi reads the transition
+times published by KDE's Night Light (from your location or fixed schedule) on
+the session D-Bus, and shades the pond relative to those times. If KDE's Night
+Light isn't available, it falls back to 06:30 sunrise and 17:30 sunset.
+Motion uses a separate monotonic clock, so sleeping, waking or changing time
+zones affects the light without skipping the fish forward.
 
 ### Save a still
 
@@ -280,6 +283,9 @@ plants swim continuously across monitor boundaries.
   (32–512, default 160); higher is sharper but costs more GPU time.
 - `--output NAME` restricts the pond to one Wayland output by name (e.g.
   `HDMI-A-1`, `DP-4`) or index; `./koi --check` lists available outputs.
+- Lighting follows KDE's configured sunrise/sunset via `org.kde.KWin.NightLight`
+  on the session bus (`dbus-1` is optional at build time; without Night Light
+  Koi falls back to fixed 06:30 / 17:30 times).
 - `--size` now applies to `--square-only` and `--snapshot` only; `--desktop
   WxH --snapshot FILE` renders a rectangular still of the whole canvas.
 - Excursions outside the pond are disabled because the pond covers the
