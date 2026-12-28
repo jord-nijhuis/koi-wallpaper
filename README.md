@@ -283,6 +283,11 @@ plants swim continuously across monitor boundaries.
   (32–512, default 160); higher is sharper but costs more GPU time.
 - `--output NAME` restricts the pond to one Wayland output by name (e.g.
   `HDMI-A-1`, `DP-4`) or index; `./koi --check` lists available outputs.
+- Outputs are tracked dynamically: disabling and re-enabling a monitor (for
+  example when Sunshine switches the display mode) closes only that monitor's
+  layer surface and recreates it with the new mode/geometry when it returns,
+  keeping the shared pond visible on the other monitors throughout.
+  `KOI_DEBUG=1` logs Wayland output and surface events to stderr.
 - Lighting follows KDE's configured sunrise/sunset via `org.kde.KWin.NightLight`
   on the session bus (`dbus-1` is optional at build time; without Night Light
   Koi falls back to fixed 06:30 / 17:30 times).

@@ -39,6 +39,12 @@ static struct wl_display *display;
 static float cell_pitch;       // Logical (or snapshot) px per simulation cell.
 static bool full_damage = true;
 static int screen_count;
+static bool debug;
+#define DBG(...)                                                                                   \
+    do {                                                                                           \
+        if (debug)                                                                                 \
+            fprintf(stderr, "koi: " __VA_ARGS__);                                                 \
+    } while (0)
 static PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC swap_damage;
 static bool desktop_snapshot;
 static bool square_only, stats;
@@ -48,7 +54,7 @@ static void stop(int sig) {
     (void)sig;
     stopped = 1;
 }
-static void die(const char *s) {
+static _Noreturn void die(const char *s) {
     fprintf(stderr, "koi: %s\n", s);
     exit(1);
 }
@@ -277,6 +283,8 @@ static GLuint texture(int unit, int w, int h, const void *data, bool repeat) {
     return tex;
 }
 
+static int active_screens(void);
+
 // One low-resolution simulation texture covers the entire multi-monitor
 // canvas with uniform cell pitch. Every surface shows its own viewport into
 // that same pond, so fish swim across monitor boundaries without a seam.
@@ -306,7 +314,7 @@ static void configure_grid(void) {
         die("Invalid framebuffer.");
     if (stats)
         fprintf(stderr, "Pond %dx%d, grid %dx%d, %d surface(s)\n", canvas_w, canvas_h, cells_w,
-                cells_h, screen_count);
+                cells_h, active_screens());
 }
 
 struct Output {
@@ -318,6 +326,7 @@ struct Output {
     int32_t lx, ly, lw, lh; // zxdg_output_v1 logical geometry
     bool has_logical;
     int mode_w, mode_h, integer_scale;
+    bool active;
     struct zxdg_output_v1 *xdg;
 };
 static struct Output outputs[MAX_OUTPUTS];
@@ -334,9 +343,16 @@ struct Screen {
     int scale;
     int log_w, log_h, native_w, native_h;
     int off_x, off_y; // Position within the shared canvas, in logical px.
-    bool configured, ready, swap;
+    bool active, configured, ready, swap;
 };
 static struct Screen screens[MAX_OUTPUTS];
+
+static int active_screens(void) {
+    int n = 0;
+    for (int i = 0; i < MAX_OUTPUTS; i++)
+        n += screens[i].active;
+    return n;
+}
 static int layout_min_x = INT_MAX, layout_min_y = INT_MAX;
 static int layout_max_x = INT_MIN, layout_max_y = INT_MIN;
 
@@ -361,12 +377,15 @@ static bool output_geometry(const struct Output *o, int *x, int *y, int *w, int 
 static bool compute_layout(void) {
     if (square_only) {
         canvas_w = canvas_h = size;
-        for (int i = 0; i < screen_count; i++)
-            screens[i].off_x = screens[i].off_y = 0;
+        for (int i = 0; i < MAX_OUTPUTS; i++)
+            if (screens[i].active)
+                screens[i].off_x = screens[i].off_y = 0;
         return false;
     }
     int minx = INT_MAX, miny = INT_MAX, maxx = INT_MIN, maxy = INT_MIN;
-    for (int i = 0; i < screen_count; i++) {
+    for (int i = 0; i < MAX_OUTPUTS; i++) {
+        if (!screens[i].active)
+            continue;
         int x, y, w, h;
         if (!output_geometry(screens[i].info, &x, &y, &w, &h))
             continue;
@@ -380,7 +399,7 @@ static bool compute_layout(void) {
             maxy = y + h;
     }
     if (maxx <= minx || maxy <= miny)
-        die("Cannot determine output geometry.");
+        return false;
     bool changed = minx != layout_min_x || miny != layout_min_y || maxx != layout_max_x ||
                    maxy != layout_max_y;
     if (changed) {
@@ -390,8 +409,11 @@ static bool compute_layout(void) {
         layout_max_y = maxy;
         canvas_w = maxx - minx;
         canvas_h = maxy - miny;
+        DBG("canvas %dx%d+%d,%d\n", canvas_w, canvas_h, minx, miny);
     }
-    for (int i = 0; i < screen_count; i++) {
+    for (int i = 0; i < MAX_OUTPUTS; i++) {
+        if (!screens[i].active)
+            continue;
         int x, y, w, h;
         if (output_geometry(screens[i].info, &x, &y, &w, &h)) {
             screens[i].off_x = x - minx;
@@ -427,13 +449,18 @@ static void start_gpu(void) {
     EGLint ctx[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     context = eglCreateContext(ed, config, EGL_NO_CONTEXT, ctx);
     if (display) {
-        for (int i = 0; i < screen_count; i++) {
+        EGLSurface first = EGL_NO_SURFACE;
+        for (int i = 0; i < MAX_OUTPUTS; i++) {
             struct Screen *s = &screens[i];
+            if (!s->active)
+                continue;
             s->egl_surf = eglCreatePlatformWindowSurface(ed, config, s->egl_win, NULL);
             if (!s->egl_surf)
                 die("Failed to create EGL surface.");
+            if (first == EGL_NO_SURFACE)
+                first = s->egl_surf;
         }
-        if (!eglMakeCurrent(ed, screens[0].egl_surf, screens[0].egl_surf, context))
+        if (first == EGL_NO_SURFACE || !eglMakeCurrent(ed, first, first, context))
             die("Failed to create EGL surface.");
         eglSwapInterval(ed, 0);
         const char *extensions = eglQueryString(ed, EGL_EXTENSIONS);
@@ -446,6 +473,7 @@ static void start_gpu(void) {
         if (!pbuffer || !eglMakeCurrent(ed, pbuffer, pbuffer, context))
             die("Failed to create EGL surface.");
         screens[0] = (struct Screen){.egl_surf = pbuffer,
+                                     .active = true,
                                      .log_w = canvas_w,
                                      .log_h = canvas_h,
                                      .native_w = canvas_w,
@@ -524,8 +552,10 @@ static void paint(void) {
 
     glUseProgram(draw);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    for (int i = 0; i < screen_count; i++) {
+    for (int i = 0; i < MAX_OUTPUTS; i++) {
         struct Screen *s = &screens[i];
+        if (!s->active || !s->egl_surf)
+            continue;
         if (display)
             eglMakeCurrent(ed, s->egl_surf, s->egl_surf, context);
         glViewport(0, 0, s->native_w, s->native_h);
@@ -573,11 +603,14 @@ static struct wl_compositor *compositor;
 static struct wp_viewporter *porter;
 static struct wp_fractional_scale_manager_v1 *scale_manager;
 static struct zxdg_output_manager_v1 *xdg_manager;
+static struct wl_registry *registry;
 static void preferred_scale(void *data, struct wp_fractional_scale_v1 *object, uint32_t value) {
     struct Screen *s = data;
     (void)object;
-    if (value > 0)
+    if (value > 0) {
+        DBG("scale %s: %u\n", s->info->name, value);
         s->scale = (int)value;
+    }
 }
 static const struct wp_fractional_scale_v1_listener scale_events = {preferred_scale};
 static struct zwlr_layer_shell_v1 *shell;
@@ -594,20 +627,28 @@ static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int
     out->gy = y;
     out->gw = w;
     out->gh = h;
+    DBG("geometry %s: %dx%d+%d,%d\n", out->name, w, h, x, y);
 }
 static void out_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r) {
     struct Output *out = d;
     (void)o;
     (void)r;
     if (f & WL_OUTPUT_MODE_CURRENT) {
+        DBG("mode %s: %dx%d\n", out->name, w, h);
         out->mode_w = w;
         out->mode_h = h;
     }
 }
-static void out_done(void *d, struct wl_output *o) { (void)d; (void)o; }
-static void out_scale(void *d, struct wl_output *o, int32_t f) {
-    ((struct Output *)d)->integer_scale = f;
+static void out_done(void *d, struct wl_output *o) {
+    (void)d;
     (void)o;
+    DBG("output done\n");
+}
+static void out_scale(void *d, struct wl_output *o, int32_t f) {
+    struct Output *out = d;
+    (void)o;
+    DBG("scale %s: %d\n", out->name, f);
+    out->integer_scale = f;
 }
 static void out_name(void *d, struct wl_output *o, const char *name) {
     (void)o;
@@ -625,6 +666,7 @@ static void xdg_position(void *d, struct zxdg_output_v1 *xdg, int32_t x, int32_t
     (void)xdg;
     out->lx = x;
     out->ly = y;
+    DBG("logical position %s: %d,%d\n", out->name, x, y);
 }
 static void xdg_size(void *d, struct zxdg_output_v1 *xdg, int32_t w, int32_t h) {
     struct Output *out = d;
@@ -632,8 +674,13 @@ static void xdg_size(void *d, struct zxdg_output_v1 *xdg, int32_t w, int32_t h) 
     out->lw = w;
     out->lh = h;
     out->has_logical = w > 0 && h > 0;
+    DBG("logical size %s: %dx%d\n", out->name, w, h);
 }
-static void xdg_done(void *d, struct zxdg_output_v1 *xdg) { (void)d; (void)xdg; }
+static void xdg_done(void *d, struct zxdg_output_v1 *xdg) {
+    (void)d;
+    (void)xdg;
+    DBG("xdg done\n");
+}
 static void xdg_name(void *d, struct zxdg_output_v1 *xdg, const char *name) {
     struct Output *out = d;
     (void)xdg;
@@ -659,6 +706,11 @@ static bool matches_target(const struct Output *o) {
     return !strcasecmp(o->name, target_output) ||
            (o->description[0] && strstr(o->description, target_output));
 }
+static void native_target(struct Screen *s);
+static void ensure_egl(struct Screen *s);
+static void resize_canvas(void);
+static void create_screen(struct Output *o);
+static void destroy_screen(struct Screen *s);
 static void global(void *data, struct wl_registry *reg, uint32_t name, const char *type,
                    uint32_t ver) {
     (void)data;
@@ -671,9 +723,21 @@ static void global(void *data, struct wl_registry *reg, uint32_t name, const cha
     BIND(shell, zwlr_layer_shell_v1);
     BIND(xdg_manager, zxdg_output_manager_v1);
 #undef BIND
-    if (!strcmp(type, wl_output_interface.name) && output_count < MAX_OUTPUTS) {
-        struct Output *o = &outputs[output_count++];
+    if (!strcmp(type, wl_output_interface.name)) {
+        struct Output *o = NULL;
+        for (int i = 0; i < output_count; i++)
+            if (!outputs[i].active) {
+                o = &outputs[i];
+                break;
+            }
+        if (!o && output_count < MAX_OUTPUTS)
+            o = &outputs[output_count++];
+        if (!o) {
+            DBG("output global %u ignored: too many outputs\n", name);
+            return;
+        }
         memset(o, 0, sizeof *o);
+        o->active = true;
         o->reg_name = name;
         o->wl = wl_registry_bind(reg, name, &wl_output_interface, ver > 4 ? 4 : ver);
         wl_output_add_listener(o->wl, &output_listener, o);
@@ -681,12 +745,36 @@ static void global(void *data, struct wl_registry *reg, uint32_t name, const cha
             o->xdg = zxdg_output_manager_v1_get_xdg_output(xdg_manager, o->wl);
             zxdg_output_v1_add_listener(o->xdg, &xdg_listener, o);
         }
+        DBG("output global %u (%s), %d active\n", name, o->name, output_count);
+        // Outputs that appear after startup (e.g. Sunshine re-enabling a
+        // monitor) need a fresh layer surface on the shared pond.
+        if (context)
+            create_screen(o);
     }
 }
 static void removed(void *data, struct wl_registry *r, uint32_t name) {
     (void)data;
     (void)r;
-    (void)name;
+    for (int i = 0; i < output_count; i++) {
+        struct Output *o = &outputs[i];
+        if (!o->active || o->reg_name != name)
+            continue;
+        DBG("output removed %u (%s)\n", name, o->name);
+        for (int j = 0; j < MAX_OUTPUTS; j++)
+            if (screens[j].active && screens[j].info == o)
+                destroy_screen(&screens[j]);
+        if (o->xdg) {
+            zxdg_output_v1_destroy(o->xdg);
+            o->xdg = NULL;
+        }
+        if (o->wl) {
+            wl_output_destroy(o->wl);
+            o->wl = NULL;
+        }
+        memset(o, 0, sizeof *o);
+        full_damage = true;
+        break;
+    }
 }
 static const struct wl_registry_listener registry_listener = {global, removed};
 static struct wl_surface *plane(void) {
@@ -701,21 +789,24 @@ static struct wl_surface *plane(void) {
 static void configure(void *data, struct zwlr_layer_surface_v1 *layer, uint32_t serial, uint32_t w,
                       uint32_t h) {
     struct Screen *s = data;
+    DBG("configure %s: %ux%u\n", s->info->name, w, h);
     zwlr_layer_surface_v1_ack_configure(layer, serial);
+    s->configured = true;
     if (!w || !h)
-        die("No output dimensions received.");
+        return;
     s->log_w = (int)w;
     s->log_h = (int)h;
     if (s->view)
         wp_viewport_set_destination(s->view, s->log_w, s->log_h);
-    s->configured = true;
+    ensure_egl(s);
     s->ready = true;
     full_damage = true;
 }
 static void closed(void *data, struct zwlr_layer_surface_v1 *layer) {
-    (void)data;
     (void)layer;
-    stopped = 1;
+    DBG("layer closed %s\n", ((struct Screen *)data)->info->name);
+    // One output going away must not tear down the pond on the other outputs.
+    destroy_screen(data);
 }
 static const struct zwlr_layer_surface_v1_listener layer_events = {configure, closed};
 static void frame_done(void *data, struct wl_callback *cb, uint32_t time) {
@@ -725,15 +816,110 @@ static void frame_done(void *data, struct wl_callback *cb, uint32_t time) {
 }
 static const struct wl_callback_listener frame_listener = {frame_done};
 
+// Release all Wayland and EGL resources for one output's surface. Called from
+// zwlr_layer_surface_v1.closed or wl_registry.global_remove.
+static void destroy_screen(struct Screen *s) {
+    if (!s->active)
+        return;
+    DBG("destroy screen %s\n", s->info->name);
+    s->active = false;
+    screen_count--;
+    if (s->egl_surf) {
+        if (eglGetCurrentSurface(EGL_DRAW) == s->egl_surf ||
+            eglGetCurrentSurface(EGL_READ) == s->egl_surf)
+            eglMakeCurrent(ed, EGL_NO_SURFACE, EGL_NO_SURFACE, context);
+        eglDestroySurface(ed, s->egl_surf);
+        s->egl_surf = EGL_NO_SURFACE;
+    }
+    if (s->egl_win) {
+        wl_egl_window_destroy(s->egl_win);
+        s->egl_win = NULL;
+    }
+    if (s->layer) {
+        zwlr_layer_surface_v1_destroy(s->layer);
+        s->layer = NULL;
+    }
+    if (s->view) {
+        wp_viewport_destroy(s->view);
+        s->view = NULL;
+    }
+    if (s->frac) {
+        wp_fractional_scale_v1_destroy(s->frac);
+        s->frac = NULL;
+    }
+    if (s->surf) {
+        wl_surface_destroy(s->surf);
+        s->surf = NULL;
+    }
+    memset(s, 0, sizeof *s);
+    full_damage = true;
+    // Keep the GL context bound to a valid surface for configure_grid()/paint().
+    if (context && display) {
+        for (int i = 0; i < MAX_OUTPUTS; i++)
+            if (screens[i].active && screens[i].egl_surf) {
+                eglMakeCurrent(ed, screens[i].egl_surf, screens[i].egl_surf, context);
+                break;
+            }
+    }
+    compute_layout();
+}
+
+static void create_screen(struct Output *o) {
+    if (!o->active || !o->wl || !compositor || !shell || !porter || !matches_target(o))
+        return;
+    int slot = -1;
+    for (int i = 0; i < MAX_OUTPUTS; i++)
+        if (!screens[i].active) {
+            slot = i;
+            break;
+        }
+    if (slot < 0) {
+        DBG("cannot create screen for %s: too many screens\n", o->name);
+        return;
+    }
+    struct Screen *s = &screens[slot];
+    memset(s, 0, sizeof *s);
+    s->info = o;
+    s->active = true;
+    screen_count++;
+    s->scale = o->integer_scale > 0 ? o->integer_scale * SCALE_UNIT : SCALE_UNIT;
+    s->swap = true;
+    s->surf = plane();
+    if (scale_manager) {
+        s->frac = wp_fractional_scale_manager_v1_get_fractional_scale(scale_manager, s->surf);
+        wp_fractional_scale_v1_add_listener(s->frac, &scale_events, s);
+    }
+    // Bottom layer is above the wallpaper and behind normal windows.
+    s->layer = zwlr_layer_shell_v1_get_layer_surface(shell, s->surf, o->wl, 1, "koi-pond");
+    zwlr_layer_surface_v1_add_listener(s->layer, &layer_events, s);
+    zwlr_layer_surface_v1_set_exclusive_zone(s->layer, -1);
+    if (square_only) {
+        zwlr_layer_surface_v1_set_size(s->layer, size, size);
+    } else {
+        zwlr_layer_surface_v1_set_anchor(s->layer, 15);
+        zwlr_layer_surface_v1_set_size(s->layer, 0, 0);
+    }
+    s->view = wp_viewporter_get_viewport(porter, s->surf);
+    wl_surface_commit(s->surf);
+    DBG("created screen %s (%d active)\n", o->name, screen_count);
+    if (context) {
+        // A newly advertised output has no mode/logical size yet; the EGL
+        // window is created once its first configure arrives with dimensions.
+        ensure_egl(s);
+        resize_canvas();
+    }
+}
+
 static void connect_desktop(bool report) {
     display = wl_display_connect(NULL);
     if (!display)
         die("Cannot connect to Wayland. Run Koi from a terminal inside your Wayland session.");
-    struct wl_registry *registry = wl_display_get_registry(display);
+    // Keep the registry alive so output hot-plug / disable / enable events keep
+    // arriving; destroying it unregisters the client from all globals.
+    registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registry_listener, NULL);
     if (wl_display_roundtrip(display) < 0 || wl_display_roundtrip(display) < 0)
         die("Cannot read the Wayland registry.");
-    wl_registry_destroy(registry);
     if (report) {
         printf("wl_compositor                  %s\n", compositor ? "yes" : "missing");
         printf("zwlr_layer_shell_v1            %s\n", shell ? "yes" : "missing");
@@ -746,13 +932,20 @@ static void connect_desktop(bool report) {
 #else
         puts("KDE sunrise/sunset via DBus    no (dbus-1 missing at build time)");
 #endif
-        printf("Outputs (%d):\n", output_count);
+        int active = 0;
+        for (int i = 0; i < output_count; i++)
+            active += outputs[i].active;
+        printf("Outputs (%d):\n", active);
         for (int i = 0; i < output_count; i++) {
+            if (!outputs[i].active)
+                continue;
             int x = 0, y = 0, w = 0, h = 0;
             output_geometry(&outputs[i], &x, &y, &w, &h);
             printf("  %d: %s (%s) %dx%d+%d+%d\n", i, outputs[i].name, outputs[i].description, w, h,
                    x, y);
         }
+        wl_registry_destroy(registry);
+        registry = NULL;
     }
     if (!compositor)
         die("Missing Wayland interface wl_compositor.");
@@ -780,10 +973,26 @@ static void native_target(struct Screen *s) {
     if (s->egl_win)
         wl_egl_window_resize(s->egl_win, w, h, 0, 0);
 }
+// An output that appeared at runtime needs its EGL window once it has a size.
+static void ensure_egl(struct Screen *s) {
+    if (!display || !context || !s->active || s->egl_win)
+        return;
+    native_target(s);
+    if (s->native_w <= 0 || s->native_h <= 0)
+        return;
+    s->egl_win = wl_egl_window_create(s->surf, s->native_w, s->native_h);
+    s->egl_surf = eglCreatePlatformWindowSurface(ed, config, s->egl_win, NULL);
+    if (!s->egl_surf)
+        die("Failed to create EGL surface.");
+    full_damage = true;
+}
 // Output layout or buffer size changed; refresh simulation grid and viewports.
 static void resize_canvas(void) {
-    for (int i = 0; i < screen_count; i++)
-        native_target(&screens[i]);
+    for (int i = 0; i < MAX_OUTPUTS; i++)
+        if (screens[i].active) {
+            native_target(&screens[i]);
+            ensure_egl(&screens[i]);
+        }
     if (compute_layout()) {
         configure_grid();
         full_damage = true;
@@ -794,71 +1003,58 @@ static struct wl_egl_window *open_desktop(void) {
     if (target_output) {
         bool found = false;
         for (int i = 0; i < output_count; i++)
-            if (matches_target(&outputs[i]))
+            if (outputs[i].active && matches_target(&outputs[i]))
                 found = true;
         if (!found) {
             fprintf(stderr, "koi: Available outputs:\n");
             for (int i = 0; i < output_count; i++)
-                fprintf(stderr, "  %d: %s (%s)\n", i, outputs[i].name, outputs[i].description);
+                if (outputs[i].active)
+                    fprintf(stderr, "  %d: %s (%s)\n", i, outputs[i].name, outputs[i].description);
             die("Requested output not found.");
         }
     }
-    for (int i = 0; i < output_count && screen_count < MAX_OUTPUTS; i++) {
+    for (int i = 0; i < output_count; i++) {
         struct Output *o = &outputs[i];
-        if (!matches_target(o) || !o->wl)
+        if (!o->active)
             continue;
         int x, y, w, h;
         if (!square_only && !output_geometry(o, &x, &y, &w, &h))
             continue;
-        struct Screen *s = &screens[screen_count++];
-        memset(s, 0, sizeof *s);
-        s->info = o;
-        s->scale = o->integer_scale > 0 ? o->integer_scale * SCALE_UNIT : SCALE_UNIT;
-        s->swap = true;
-        s->surf = plane();
-        if (scale_manager) {
-            struct wp_fractional_scale_v1 *fractional =
-                wp_fractional_scale_manager_v1_get_fractional_scale(scale_manager, s->surf);
-            wp_fractional_scale_v1_add_listener(fractional, &scale_events, s);
-        }
-        // Bottom layer is above the wallpaper and behind normal windows.
-        s->layer = zwlr_layer_shell_v1_get_layer_surface(shell, s->surf, o->wl, 1, "koi-pond");
-        zwlr_layer_surface_v1_add_listener(s->layer, &layer_events, s);
-        zwlr_layer_surface_v1_set_exclusive_zone(s->layer, -1);
-        if (square_only) {
-            zwlr_layer_surface_v1_set_size(s->layer, size, size);
-        } else {
-            zwlr_layer_surface_v1_set_anchor(s->layer, 15);
-            zwlr_layer_surface_v1_set_size(s->layer, 0, 0);
-        }
-        s->view = wp_viewporter_get_viewport(porter, s->surf);
-        wl_surface_commit(s->surf);
+        create_screen(o);
     }
-    if (!screen_count)
+    if (!active_screens())
         die("No usable Wayland outputs found.");
     while (!stopped) {
         bool all = true;
-        for (int i = 0; i < screen_count; i++)
-            all &= screens[i].configured;
+        for (int i = 0; i < MAX_OUTPUTS; i++)
+            if (screens[i].active && !screens[i].configured)
+                all = false;
         if (all)
             break;
         if (wl_display_dispatch(display) < 0)
             die("Layer configuration failed.");
     }
     // Set the simulation's aspect before the first advance() call.
-    compute_layout();
+    if (!compute_layout() && canvas_h <= 0)
+        die("Cannot determine output geometry.");
     aspect = (float)canvas_w / (float)canvas_h;
     set_aspect(aspect);
-    for (int i = 0; i < screen_count; i++) {
+    for (int i = 0; i < MAX_OUTPUTS; i++) {
         struct Screen *s = &screens[i];
+        if (!s->active)
+            continue;
         native_target(s);
         s->egl_win = wl_egl_window_create(s->surf, s->native_w, s->native_h);
     }
-    return screens[0].egl_win;
+    for (int i = 0; i < MAX_OUTPUTS; i++)
+        if (screens[i].active)
+            return screens[i].egl_win;
+    die("No usable Wayland outputs found.");
 }
 static bool all_ready(void) {
-    for (int i = 0; i < screen_count; i++)
-        if (!screens[i].configured || !screens[i].ready)
+    for (int i = 0; i < MAX_OUTPUTS; i++)
+        if (screens[i].active &&
+            (!screens[i].configured || !screens[i].ready || !screens[i].egl_surf))
             return false;
     return true;
 }
@@ -873,10 +1069,12 @@ static void run(struct wl_egl_window *window) {
         if (wl_display_dispatch_pending(display) < 0)
             break;
         double t = now();
-        if (all_ready() && t >= due) {
+        if (screen_count > 0 && all_ready() && t >= due) {
             // Register callbacks before the commits in paint(), otherwise the
             // compositor has no frame to acknowledge and would stall.
-            for (int i = 0; i < screen_count; i++) {
+            for (int i = 0; i < MAX_OUTPUTS; i++) {
+                if (!screens[i].active)
+                    continue;
                 screens[i].ready = false;
                 wl_callback_add_listener(wl_surface_frame(screens[i].surf), &frame_listener,
                                          &screens[i]);
@@ -894,7 +1092,7 @@ static void run(struct wl_egl_window *window) {
         }
         if (wl_display_flush(display) < 0 && errno != EAGAIN)
             break;
-        int timeout = all_ready() ? (int)ceil(1000. * (due - t)) : -1;
+        int timeout = screen_count > 0 && all_ready() ? (int)ceil(1000. * (due - t)) : -1;
         int n = poll(&fd, 1, timeout);
         if (n < 0 && errno == EINTR)
             continue;
@@ -972,6 +1170,7 @@ int main(int argc, char **argv) {
         die("--desktop requires --snapshot.");
     if (seconds && !image)
         die("--seconds requires --snapshot.");
+    debug = getenv("KOI_DEBUG") != NULL;
     fprintf(stderr, "Seed %u, %d fps\n", seed, fps);
     if (image) {
         snapshot(image, seconds);
@@ -983,14 +1182,16 @@ int main(int argc, char **argv) {
         run(NULL);
     }
     eglMakeCurrent(ed, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    for (int i = 0; i < screen_count; i++)
+    for (int i = 0; i < MAX_OUTPUTS; i++)
         if (screens[i].egl_surf)
             eglDestroySurface(ed, screens[i].egl_surf);
     eglDestroyContext(ed, context);
     eglTerminate(ed);
-    for (int i = 0; i < screen_count; i++)
+    for (int i = 0; i < MAX_OUTPUTS; i++)
         if (screens[i].egl_win)
             wl_egl_window_destroy(screens[i].egl_win);
+    if (registry)
+        wl_registry_destroy(registry);
     if (display)
         wl_display_disconnect(display);
     return 0;
