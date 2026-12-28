@@ -1286,8 +1286,10 @@ static void create_screen(struct Output *o) {
         s->frac = wp_fractional_scale_manager_v1_get_fractional_scale(scale_manager, s->surf);
         wp_fractional_scale_v1_add_listener(s->frac, &scale_events, s);
     }
-    // Bottom layer is above the wallpaper and behind normal windows.
-    s->layer = zwlr_layer_shell_v1_get_layer_surface(shell, s->surf, o->wl, 1, "koi-pond");
+    // KWin maps the layer-shell scope "desktop" to a desktop window, so Show
+    // Desktop (Meta+D) leaves the pond visible. Bottom layer stays above the
+    // desktop background and behind normal windows.
+    s->layer = zwlr_layer_shell_v1_get_layer_surface(shell, s->surf, o->wl, 1, "desktop");
     zwlr_layer_surface_v1_add_listener(s->layer, &layer_events, s);
     zwlr_layer_surface_v1_set_exclusive_zone(s->layer, -1);
     if (square_only) {
