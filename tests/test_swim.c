@@ -6,6 +6,51 @@
 static bool inside(Point p) {
     return p.x >= 0 && p.x < 1 && p.y >= 0 && p.y < 1;
 }
+// Cursor ripples and fish curiosity must stay active without disturbing the
+// ordinary (cursor-free) simulation.
+static void check_cursor(void) {
+    margin = (Point){0, 0};
+    seed = 7;
+    spawn();
+    assert(pointer.active == 0 && pointer.ripples == 0);
+    pointer.active = 1;
+    pointer.pos = pointer.target = (Point){.5f, .5f};
+    advance(2.4);
+    assert(pointer.ripples >= 1);
+    unsigned resting = pointer.ripples;
+    for (int n = 0; n < 60; n++) {
+        pointer.target = (Point){.5f + .25f * n / 60.f, .5f};
+        advance(1. / 60.);
+    }
+    assert(pointer.ripples >= resting + 3);
+    float peak = 0;
+    for (int y = 1; y <= WATER; y++)
+        for (int x = 1; x <= water_x; x++) {
+            assert(isfinite(water[current][y][x]));
+            peak = fmaxf(peak, fabsf(water[current][y][x]));
+        }
+    assert(peak > .02f);
+
+    seed = 11;
+    spawn();
+    for (int n = 0; n < 90; n++)
+        advance(1. / 60.);
+    Fish baseline[FISH];
+    memcpy(baseline, school, sizeof baseline);
+    seed = 11;
+    spawn();
+    pointer.active = 1;
+    pointer.pos = pointer.target = (Point){.5f, .5f};
+    for (int n = 0; n < 90; n++)
+        advance(1. / 60.);
+    float d_base = 0, d_active = 0;
+    for (int i = 0; i < FISH; i++) {
+        d_base += norm(sub(baseline[i].head, pointer.pos));
+        d_active += norm(sub(school[i].head, pointer.pos));
+    }
+    assert(d_active < d_base);
+    pointer.active = 0;
+}
 static void check_reflection(void) {
     // A pulse near the top-left corner must reach it, then pass back
     // through its origin before any echo from the far banks can arrive.
@@ -197,5 +242,6 @@ int main(void) {
     advance(20.);
     for (int i = 0; i < FISH; i++)
         assert(norm(sub(sample[i].head, school[i].head)) > .001f);
-    puts("Motion, ripple timing, rapid returns, dragonfly and reproducibility checks passed.");
+    check_cursor();
+    puts("Motion, ripple timing, rapid returns, dragonfly, cursor and reproducibility checks passed.");
 }

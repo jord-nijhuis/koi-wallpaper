@@ -27,6 +27,34 @@ static void reset_events(void) {
     visit.pad = visit.side = -1;
     plan_flight(1.2f);
     flight(0);
+    pointer = (Pointer){0};
+}
+// Trace the cursor in pond coordinates, leaving ripples as it moves and a
+// faint pulse now and then while it rests on the water.
+static void cursor_step(float dt) {
+    if (pointer.active <= .01f) {
+        pointer.pos = pointer.target;
+        pointer.travel = pointer.hover = 0;
+        return;
+    }
+    Point delta = sub(pointer.target, pointer.pos);
+    float move = norm(delta);
+    pointer.pos = add(pointer.pos, mul(delta, 1 - expf(-26 * dt)));
+    pointer.travel += move;
+    if (pointer.travel >= .075f) {
+        float speed = move / dt;
+        float strength = .14f + .42f * fminf(1.f, speed / 1.8f);
+        impulse(pointer.pos, strength);
+        pointer.ripples++;
+        pointer.travel = pointer.hover = 0;
+    } else {
+        pointer.hover += dt;
+        if (pointer.hover >= 2.2f) {
+            impulse(pointer.pos, .08f);
+            pointer.ripples++;
+            pointer.hover = 0;
+        }
+    }
 }
 static bool on_water(Point p) {
     return p.x > .075f && p.x < .925f && p.y > .075f && p.y < .925f;
@@ -141,6 +169,7 @@ static void travel(Fish *f, Trip *trip, float dt) {
 }
 static void schedule(float dt) {
     flight(dt);
+    cursor_step(dt);
     if (++half_step == 2) {
         propagate();
         half_step = 0;

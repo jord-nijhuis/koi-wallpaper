@@ -31,6 +31,15 @@ typedef struct {
     float drift, drift_target, effort, steering_timer, goal_timer, speed_timer, depth_timer, length;
 } Fish;
 static Fish school[FISH];
+// Optional cursor interaction. koi.c sets target/active from the X11 pointer;
+// schedule() moves pos toward target and disturbs the water, while steer()
+// draws nearby fish toward it. Inactive by default.
+typedef struct {
+    Point pos, target;
+    float active, travel, hover;
+    unsigned ripples;
+} Pointer;
+static Pointer pointer;
 // vec4 per joint = position, heading from head to tail
 static float joints[FISH][BONES + 1][4], traits[FISH][4];
 
@@ -109,6 +118,18 @@ static void steer(Fish *fish, float dt) {
     Point bank = {fmaxf(0, xmin + wall - ahead.x) - fmaxf(0, ahead.x + wall - xmax),
                   fmaxf(0, wall - ahead.y) - fmaxf(0, ahead.y + wall - 1)};
     aim = add(aim, mul(bank, 20));
+    // Curious fish turn toward a nearby cursor and quicken their pace, but
+    // swerve away just before touching it so they never get stuck on it.
+    float curious = 0;
+    if (pointer.active > .01f) {
+        Point to = sub(pointer.pos, p);
+        float d = norm(to);
+        if (d > .025f && d < .34f) {
+            curious = (1 - d / .34f) * pointer.active;
+            float lure = curious * (d < .085f ? -.55f : .95f);
+            aim = add(aim, mul(unit(to), lure));
+        }
+    }
     float error = wrap(atan2f(aim.y, aim.x) - fish->heading);
     // Keep the chosen turn direction if the destination is directly behind.
     if (fabsf(error) > 2.65f && fabsf(fish->rate) > .3f)
@@ -117,6 +138,7 @@ static void steer(Fish *fish, float dt) {
     fish->rate += (turn - fish->rate) * (1 - expf(-3.7f * dt));
     fish->heading = wrap(fish->heading + dt * fish->rate);
     float speed = fish->cruise / (1 + .31f * fabsf(fish->rate) + 6 * norm(bank));
+    speed *= 1 + .35f * curious;
     fish->speed += (speed - fish->speed) * (1 - expf(-1.9f * dt));
     fish->head = add(p, mul(polar(fish->heading), fish->speed * dt));
     fish->depth += (fish->depth_goal - fish->depth) * (1 - expf(-.85f * dt));

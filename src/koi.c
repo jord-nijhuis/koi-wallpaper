@@ -26,6 +26,9 @@
 #ifdef HAVE_DBUS
 #include <dbus/dbus.h>
 #endif
+#ifdef HAVE_X11
+#include <X11/Xlib.h>
+#endif
 
 #ifndef KOI_GRID
 #define KOI_GRID 160
@@ -47,7 +50,7 @@ static bool debug;
     } while (0)
 static PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC swap_damage;
 static bool desktop_snapshot;
-static bool square_only, stats;
+static bool square_only, stats, cursor_enabled = true;
 static const char *target_output;
 static volatile sig_atomic_t stopped;
 static void stop(int sig) {
@@ -236,6 +239,64 @@ static void update_lighting(void) {
             &night);
     glUniform2f(lighting_loc, warmth, night);
 }
+
+#ifdef HAVE_X11
+// XWayland mirrors the compositor's pointer on its root window. XQueryPointer
+// is read-only: no grab, no cursor change, no input interception. XWayland
+// scales the whole desktop uniformly, so its root coordinates map linearly
+// onto the shared Wayland canvas.
+static Display *x11_display;
+static Window x11_root;
+static double x11_retry;
+static bool init_cursor(void) {
+    if (!cursor_enabled)
+        return false;
+    const char *env = getenv("KOI_CURSOR");
+    if (env && !strcmp(env, "0"))
+        return false;
+    x11_display = XOpenDisplay(NULL);
+    if (!x11_display) {
+        x11_retry = now() + 5;
+        DBG("cursor: no X11 display, retrying\n");
+        return false;
+    }
+    x11_root = DefaultRootWindow(x11_display);
+    DBG("cursor: reading X11 pointer\n");
+    return true;
+}
+static void poll_cursor(void) {
+    if (!cursor_enabled)
+        return;
+    if (!x11_display) {
+        if (now() >= x11_retry && init_cursor())
+            x11_retry = now() + 5;
+        return;
+    }
+    Window root, child;
+    int rx, ry, wx, wy;
+    unsigned int mask;
+    if (!XQueryPointer(x11_display, x11_root, &root, &child, &rx, &ry, &wx, &wy, &mask)) {
+        pointer.active = 0;
+        return;
+    }
+    int sw = DisplayWidth(x11_display, 0), sh = DisplayHeight(x11_display, 0);
+    if (sw <= 0 || sh <= 0 || canvas_w <= 0 || canvas_h <= 0)
+        return;
+    float cx = (float)rx * canvas_w / sw, cy = (float)ry * canvas_h / sh;
+    float xmin = .5f - .5f * aspect, xmax = .5f + .5f * aspect;
+    float px = xmin + cx / canvas_h, py = cy / canvas_h;
+    pointer.target = (Point){px, py};
+    pointer.active = px >= xmin && px <= xmax && py >= 0.f && py <= 1.f ? 1.f : 0.f;
+    static unsigned last_ripples;
+    if (pointer.ripples != last_ripples) {
+        DBG("cursor ripple at %.3f,%.3f (total %u)\n", px, py, pointer.ripples);
+        last_ripples = pointer.ripples;
+    }
+}
+#else
+static bool init_cursor(void) { return false; }
+static void poll_cursor(void) {}
+#endif
 
 static GLuint compile(GLenum type, const char *src) {
     GLuint shader = glCreateShader(type);
@@ -932,6 +993,11 @@ static void connect_desktop(bool report) {
 #else
         puts("KDE sunrise/sunset via DBus    no (dbus-1 missing at build time)");
 #endif
+#ifdef HAVE_X11
+        puts("X11 cursor interaction         yes (read-only)");
+#else
+        puts("X11 cursor interaction         no (libX11 missing at build time)");
+#endif
         int active = 0;
         for (int i = 0; i < output_count; i++)
             active += outputs[i].active;
@@ -1080,6 +1146,7 @@ static void run(struct wl_egl_window *window) {
                                          &screens[i]);
             }
             // Freeze the simulation while frame callbacks are suspended.
+            poll_cursor();
             advance(fmin(t - last, .10));
             resize_canvas();
             paint();
@@ -1127,6 +1194,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--square-only"))
             square_only = true;
+        else if (!strcmp(argv[i], "--no-cursor"))
+            cursor_enabled = false;
         else if (!strcmp(argv[i], "--stats"))
             stats = true;
         else if (!strcmp(argv[i], "--size") && i + 1 < argc)
@@ -1158,6 +1227,7 @@ int main(int argc, char **argv) {
                  "  --output NAME        Restrict the pond to one output by name or index\n"
                  "  --fps N              Frame cap, 10..120 (default 60)\n"
                  "  --square-only        Keep the existing background around the pond\n"
+                 "  --no-cursor          Disable cursor ripples and fish curiosity\n"
                  "  --seed N             Repeat a swim pattern (default random)\n"
                  "  --stats              Report frame rate and client CPU use on exit\n\n"
                  "  --snapshot FILE      Save a PNG (default 720x720 physical pixels) and exit\n"
@@ -1177,6 +1247,7 @@ int main(int argc, char **argv) {
     } else {
         signal(SIGTERM, stop);
         signal(SIGINT, stop);
+        init_cursor();
         open_desktop();
         start_gpu();
         run(NULL);
@@ -1194,5 +1265,9 @@ int main(int argc, char **argv) {
         wl_registry_destroy(registry);
     if (display)
         wl_display_disconnect(display);
+#ifdef HAVE_X11
+    if (x11_display)
+        XCloseDisplay(x11_display);
+#endif
     return 0;
 }

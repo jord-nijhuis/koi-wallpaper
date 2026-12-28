@@ -288,6 +288,13 @@ plants swim continuously across monitor boundaries.
   layer surface and recreates it with the new mode/geometry when it returns,
   keeping the shared pond visible on the other monitors throughout.
   `KOI_DEBUG=1` logs Wayland output and surface events to stderr.
+- Moving the mouse leaves ripples in the water and draws nearby fish toward
+  the cursor (they veer away just before touching it). Pointer position is read
+  from XWayland's root window with `XQueryPointer` — read-only, with no pointer
+  grab, no window focus change and no cursor modification, so click-through
+  and fullscreen pausing are unaffected. `libX11` is optional at build time;
+  without XWayland or libX11, cursor interaction simply stays inactive.
+  Disable it explicitly with `--no-cursor` or `KOI_CURSOR=0`.
 - Lighting follows KDE's configured sunrise/sunset via `org.kde.KWin.NightLight`
   on the session bus (`dbus-1` is optional at build time; without Night Light
   Koi falls back to fixed 06:30 / 17:30 times).
