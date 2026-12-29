@@ -54,10 +54,12 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
    water pixels and visitor bitmask.
 4. Cursor input enters through `koi_core_cursor_set(px, py, active)` in pond
    coordinates; the core emits ripples and fish curiosity while active.
-5. Floating plant clusters (`pad_pose` and `lotus` in the frame snapshot) get
-   bounded slow drift plus a damped spring response to the water gradient.
-   Lily and lotus rendering uses these live poses, and the dragonfly tracks
-   its pad's live pose while landing/perched.
+5. Floating plant clusters (`pad_pose` and `lotus` in the frame snapshot)
+   drift slowly across the pond, exit at the edges and are replaced by new
+   pads entering from an edge. A damped spring adds ripple-driven motion and
+   tilt from the water gradient. Lily and lotus rendering uses these live
+   poses, and the dragonfly tracks its pad's live pose while
+   landing/perched.
 6. `koi_core_set_aspect` keeps the water lattice square in physical space;
    `koi_core_palette` provides the sunrise/sunset lighting palette.
 

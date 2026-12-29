@@ -7,6 +7,9 @@ endif()
 add_test(NAME simulation COMMAND test_swim)
 
 add_executable(test_core test_core.c)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_core PRIVATE -UNDEBUG)
+endif()
 target_link_libraries(test_core PRIVATE Koi::Core)
 add_test(NAME core COMMAND test_core)
 

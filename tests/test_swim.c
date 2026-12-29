@@ -131,7 +131,7 @@ int main(void) {
                 else
                     over_margin = true;
             }
-            if (!flying && visit.time >= 0) {
+            if (!flying && visit.time >= 0 && visit.pad >= 0) {
                 Point pos = {dragon[0], dragon[1]};
                 const float *pose = pad_pose[visit.pad];
                 Point offset = sub(pos, (Point){pose[0], pose[1]});

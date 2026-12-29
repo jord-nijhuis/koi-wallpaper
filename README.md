@@ -54,10 +54,11 @@ The pond spans all active outputs with one shared simulation. In square-only
 mode each output gets its own centered square pond over the configured
 surround color. Cursor interaction is active only while the pointer is over
 the exposed desktop or square pond, and Show Desktop (`Meta+D`) leaves the
-pond visible. Lily pads and their lotus blossoms drift slowly and respond to
-water ripples with damped motion; visiting dragonflies track their landing
-pad. Lighting follows KDE's Night Light sunrise/sunset configuration when
-available.
+pond visible. Lily pads and their lotus blossoms drift slowly across the
+water, leaving and re-entering at the pond edges as new pads drift in, and
+respond noticeably to water ripples with damped spring motion; visiting
+dragonflies track their landing pad. Lighting follows KDE's Night Light
+sunrise/sunset configuration when available.
 
 ## Standalone Wayland client
 

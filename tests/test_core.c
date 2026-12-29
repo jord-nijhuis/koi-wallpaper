@@ -1,6 +1,7 @@
 #include "koi_core.h"
 #include <assert.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -105,33 +106,50 @@ int main(void) {
     assert(wide.water_x > narrow.water_x);
     assert(wide.water_x <= KOI_WATER_MAX);
 
-    // Floating plants drift slowly within a bounded radius and lotuses stay
-    // attached to their pads; water ripples perturb their spring motion.
+    // Floating plants drift across the pond, leave, and new pads enter;
+    // lotuses remain attached to their pads and ripples perturb the spring.
     koi_core_set_aspect(1.f);
     koi_core_set_margin(0.f, 0.f);
     koi_core_init(21);
-    for (int i = 0; i < 20 * 120; i++)
-        koi_core_advance(1.0 / 120.0);
-    KoiFrame plants = koi_core_frame();
-    check_frame(&plants);
+    KoiFrame start = koi_core_frame();
+    float initial_pos[KOI_PADS][2];
+    for (int i = 0; i < KOI_PADS; i++) {
+        initial_pos[i][0] = start.pad_pose[i * 4];
+        initial_pos[i][1] = start.pad_pose[i * 4 + 1];
+    }
     static const int lotus_pad[3] = {0, 2, 3};
     static const float lotus_base[3][2] = {{.861f, .152f}, {.638f, .313f}, {.925f, .408f}};
-    float max_drift = 0;
-    for (int i = 0; i < KOI_PADS; i++) {
-        float dx = plants.pad_pose[i * 4] - plants.pads[i * 4];
-        float dy = plants.pad_pose[i * 4 + 1] - plants.pads[i * 4 + 1];
-        float d = hypotf(dx, dy);
-        assert(d < .06f);
-        max_drift = fmaxf(max_drift, d);
+    float max_move = 0;
+    bool saw_entering_or_leaving = false;
+    for (int n = 0; n < 180 * 120; n++) {
+        koi_core_advance(1.0 / 120.0);
+        if (n % 120 != 0)
+            continue;
+        KoiFrame f = koi_core_frame();
+        check_frame(&f);
+        for (int i = 0; i < KOI_PADS; i++) {
+            float x = f.pad_pose[i * 4], y = f.pad_pose[i * 4 + 1];
+            float r = f.pad_pose[i * 4 + 2];
+            assert(fabsf(f.pad_pose[i * 4 + 3]) < 100.f);
+            if (x < 0.f || x > 1.f || y < 0.f || y > 1.f)
+                saw_entering_or_leaving = true;
+            assert(x > -r - .11f && x < 1.f + r + .11f);
+            assert(y > -r - .11f && y < 1.f + r + .11f);
+            float d = hypotf(x - initial_pos[i][0], y - initial_pos[i][1]);
+            max_move = fmaxf(max_move, d);
+        }
+        for (int l = 0; l < 3; l++) {
+            int p = lotus_pad[l];
+            float scale = f.pad_pose[p * 4 + 2] / f.pads[p * 4 + 2];
+            float expected_x = f.pad_pose[p * 4] + (lotus_base[l][0] - f.pads[p * 4]) * scale;
+            float expected_y =
+                f.pad_pose[p * 4 + 1] + (lotus_base[l][1] - f.pads[p * 4 + 1]) * scale;
+            assert(fabsf(f.lotus[l * 2] - expected_x) < 1e-4f);
+            assert(fabsf(f.lotus[l * 2 + 1] - expected_y) < 1e-4f);
+        }
     }
-    assert(max_drift > .0005f);
-    for (int l = 0; l < 3; l++) {
-        int p = lotus_pad[l];
-        float dx = plants.pad_pose[p * 4] - plants.pads[p * 4];
-        float dy = plants.pad_pose[p * 4 + 1] - plants.pads[p * 4 + 1];
-        assert(fabsf(plants.lotus[l * 2] - (lotus_base[l][0] + dx)) < 1e-4f);
-        assert(fabsf(plants.lotus[l * 2 + 1] - (lotus_base[l][1] + dy)) < 1e-4f);
-    }
+    assert(max_move > .25f);
+    assert(saw_entering_or_leaving);
 
     koi_core_init(33);
     for (int i = 0; i < 5 * 120; i++)
@@ -145,9 +163,9 @@ int main(void) {
         koi_core_advance(1.0 / 120.0);
     KoiFrame stirred = koi_core_frame();
     float ripple_delta = 0;
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 2; i++)
         ripple_delta = fmaxf(ripple_delta, fabsf(stirred.pad_pose[i] - calm_pad[i]));
-    assert(ripple_delta > .0002f);
+    assert(ripple_delta > .003f);
     koi_core_cursor_set(0.f, 0.f, 0);
 
     float warmth = 99.f, night = 99.f;
