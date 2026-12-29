@@ -7,6 +7,7 @@ layout(location=1) out vec4 marks;
 uniform sampler2D field;
 uniform highp sampler2D heights;
 uniform vec4 pads[10];
+uniform vec2 lotusPos[3];
 uniform float resolution, time;
 uniform vec2 lighting;
 const int fishCount=5;
@@ -196,10 +197,7 @@ void fish(vec2 p,int id) {
 
 void lily(vec2 p,int i) {
     vec4 pad=pads[i];
-    // The stems anchor the pads while the surface rocks them slightly.
     float bob=t*(.69+.037*float(i))+3.*float(i);
-    pad.xy+=.0022*vec2(sin(bob),cos(.81*bob))+.0035*disturbance;
-    pad.w+=.031*sin(bob);
     vec2 v=(p-pad.xy)/pad.z;
     if(dot(v,v)>1.94)return;
     v.y*=1.09;
@@ -326,9 +324,9 @@ void main() {
     put(mix(vec3(1.),vec3(1.,.87,.59),warm),stroke(.85,.79,0.,0.),sparkle*.91);
     for(int i=0;i<10;i++)lily(p,i);
     float cycle=.5-.5*cos(t*.298-.55+.36*sin(.137*t));
-    lotus(p,vec2(sx(.861),.152),.095,1.,-.23);
-    lotus(p,vec2(sx(.638),.313),.087,smoothstep(.25,.86,cycle),.73);
-    lotus(p,vec2(sx(.925),.408),.084,.08,-.44);
+    lotus(p,lotusPos[0],.095,1.,-.23);
+    lotus(p,lotusPos[1],.087,smoothstep(.25,.86,cycle),.73);
+    lotus(p,lotusPos[2],.084,.08,-.44);
     petal(p);
     dragonfly(p);
     willow(p);

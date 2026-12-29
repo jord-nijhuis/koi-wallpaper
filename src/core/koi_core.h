@@ -23,6 +23,8 @@ typedef struct {
     const float *traits;
     const float *dragon;
     const float *pads;
+    const float *pad_pose;
+    const float *lotus;
     int visitors;
 } KoiFrame;
 

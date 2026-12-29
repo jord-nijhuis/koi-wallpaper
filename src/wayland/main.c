@@ -99,7 +99,7 @@ static EGLDisplay ed;
 static EGLConfig config;
 static EGLContext context;
 static GLuint sim, draw, layers[2], target;
-static GLint t_loc, lighting_loc, joint_loc, traits_loc, dragon_loc, visitors_loc, aspect_loc;
+static GLint t_loc, lighting_loc, joint_loc, traits_loc, dragon_loc, visitors_loc, aspect_loc, pads_loc, lotus_loc;
 static GLint canvas_loc, origin_loc, pitch_loc;
 
 #ifdef HAVE_DBUS
@@ -867,13 +867,8 @@ static void start_gpu(void) {
     joint_loc = glGetUniformLocation(sim, "spine[0]");
     traits_loc = glGetUniformLocation(sim, "traits[0]");
     KoiFrame initial = koi_core_frame();
-    const float *pads = initial.pads;
-    float drawn_pads[PADS][4];
-    for (int i = 0; i < PADS; i++) {
-        memcpy(drawn_pads[i], pads + i * 4, 4 * sizeof(float));
-        drawn_pads[i][0] = .5f + (drawn_pads[i][0] - .5f) * aspect;
-    }
-    glUniform4fv(glGetUniformLocation(sim, "pads[0]"), PADS, drawn_pads[0]);
+    pads_loc = glGetUniformLocation(sim, "pads[0]");
+    lotus_loc = glGetUniformLocation(sim, "lotusPos[0]");
     glUniform1i(glGetUniformLocation(sim, "heights"), 4);
     aspect_loc = glGetUniformLocation(sim, "aspect");
     GLuint water_texture;
@@ -907,6 +902,8 @@ static void paint(void) {
     glUseProgram(sim);
     update_lighting();
     glUniform1f(t_loc, frame.elapsed);
+    glUniform4fv(pads_loc, PADS, frame.pad_pose);
+    glUniform2fv(lotus_loc, 3, frame.lotus);
     glUniform4fv(joint_loc, FISH * (BONES + 1), frame.joints);
     glUniform4fv(traits_loc, FISH, frame.traits);
     // Skip the solver's mirrored border on the way to the GPU.

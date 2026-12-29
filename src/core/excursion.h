@@ -22,6 +22,7 @@ static void reset_events(void) {
         trips[i] = (Trip){.wait = between(5, 36)};
     next_flick = between(1.2f, 3.2f);
     reset_water();
+    reset_pads();
     pulse_count = 0;
     last_strength = 0;
     visit.pad = visit.side = -1;
@@ -168,6 +169,7 @@ static void travel(Fish *f, Trip *trip, float dt) {
     }
 }
 static void schedule(float dt) {
+    pad_step(dt);
     flight(dt);
     cursor_step(dt);
     if (++half_step == 2) {

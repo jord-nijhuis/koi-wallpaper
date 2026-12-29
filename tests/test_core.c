@@ -14,6 +14,8 @@ static void check_frame(const KoiFrame *f) {
     assert(f->traits);
     assert(f->dragon);
     assert(f->pads);
+    assert(f->pad_pose);
+    assert(f->lotus);
     for (int i = 0; i < KOI_FISH * (KOI_BONES + 1) * 4; i++)
         assert(isfinite(f->joints[i]));
     for (int i = 0; i < KOI_FISH * 4; i++)
@@ -21,7 +23,9 @@ static void check_frame(const KoiFrame *f) {
     for (int i = 0; i < 4; i++)
         assert(isfinite(f->dragon[i]));
     for (int i = 0; i < KOI_PADS * 4; i++)
-        assert(isfinite(f->pads[i]));
+        assert(isfinite(f->pads[i]) && isfinite(f->pad_pose[i]));
+    for (int i = 0; i < 3 * 2; i++)
+        assert(isfinite(f->lotus[i]));
 }
 
 int main(void) {
@@ -101,12 +105,57 @@ int main(void) {
     assert(wide.water_x > narrow.water_x);
     assert(wide.water_x <= KOI_WATER_MAX);
 
+    // Floating plants drift slowly within a bounded radius and lotuses stay
+    // attached to their pads; water ripples perturb their spring motion.
+    koi_core_set_aspect(1.f);
+    koi_core_set_margin(0.f, 0.f);
+    koi_core_init(21);
+    for (int i = 0; i < 20 * 120; i++)
+        koi_core_advance(1.0 / 120.0);
+    KoiFrame plants = koi_core_frame();
+    check_frame(&plants);
+    static const int lotus_pad[3] = {0, 2, 3};
+    static const float lotus_base[3][2] = {{.861f, .152f}, {.638f, .313f}, {.925f, .408f}};
+    float max_drift = 0;
+    for (int i = 0; i < KOI_PADS; i++) {
+        float dx = plants.pad_pose[i * 4] - plants.pads[i * 4];
+        float dy = plants.pad_pose[i * 4 + 1] - plants.pads[i * 4 + 1];
+        float d = hypotf(dx, dy);
+        assert(d < .06f);
+        max_drift = fmaxf(max_drift, d);
+    }
+    assert(max_drift > .0005f);
+    for (int l = 0; l < 3; l++) {
+        int p = lotus_pad[l];
+        float dx = plants.pad_pose[p * 4] - plants.pads[p * 4];
+        float dy = plants.pad_pose[p * 4 + 1] - plants.pads[p * 4 + 1];
+        assert(fabsf(plants.lotus[l * 2] - (lotus_base[l][0] + dx)) < 1e-4f);
+        assert(fabsf(plants.lotus[l * 2 + 1] - (lotus_base[l][1] + dy)) < 1e-4f);
+    }
+
+    koi_core_init(33);
+    for (int i = 0; i < 5 * 120; i++)
+        koi_core_advance(1.0 / 120.0);
+    KoiFrame calm = koi_core_frame();
+    float calm_pad[4];
+    memcpy(calm_pad, calm.pad_pose, sizeof calm_pad);
+    koi_core_init(33);
+    koi_core_cursor_set(.89f, .245f, 1);
+    for (int i = 0; i < 5 * 120; i++)
+        koi_core_advance(1.0 / 120.0);
+    KoiFrame stirred = koi_core_frame();
+    float ripple_delta = 0;
+    for (int i = 0; i < 4; i++)
+        ripple_delta = fmaxf(ripple_delta, fabsf(stirred.pad_pose[i] - calm_pad[i]));
+    assert(ripple_delta > .0002f);
+    koi_core_cursor_set(0.f, 0.f, 0);
+
     float warmth = 99.f, night = 99.f;
     koi_core_palette(12.f, 6.5f, 17.5f, &warmth, &night);
     assert(fabsf(warmth) < .001f && fabsf(night) < .001f);
     koi_core_palette(0.f, 6.5f, 17.5f, &warmth, &night);
     assert(warmth >= 0.f && warmth <= 1.f && night >= 0.f && night <= 1.f);
 
-    puts("Core API, cursor, aspect, palette and determinism checks passed.");
+    puts("Core API, cursor, aspect, plant motion, palette and determinism checks passed.");
     return 0;
 }

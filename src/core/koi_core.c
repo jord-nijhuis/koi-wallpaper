@@ -47,6 +47,8 @@ KoiFrame koi_core_frame(void) {
         .traits = &traits[0][0],
         .dragon = dragon,
         .pads = &pads[0][0],
+        .pad_pose = &pad_pose[0][0],
+        .lotus = &lotus_pose[0][0],
         .visitors = visitors,
     };
 }

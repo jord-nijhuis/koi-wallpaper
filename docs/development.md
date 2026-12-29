@@ -54,7 +54,11 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
    water pixels and visitor bitmask.
 4. Cursor input enters through `koi_core_cursor_set(px, py, active)` in pond
    coordinates; the core emits ripples and fish curiosity while active.
-5. `koi_core_set_aspect` keeps the water lattice square in physical space;
+5. Floating plant clusters (`pad_pose` and `lotus` in the frame snapshot) get
+   bounded slow drift plus a damped spring response to the water gradient.
+   Lily and lotus rendering uses these live poses, and the dragonfly tracks
+   its pad's live pose while landing/perched.
+6. `koi_core_set_aspect` keeps the water lattice square in physical space;
    `koi_core_palette` provides the sunrise/sunset lighting palette.
 
 The core has no Wayland, EGL or Qt dependencies and is testable headlessly.
@@ -94,6 +98,9 @@ Both frontends use the same shader files, embedded into C arrays at build time:
   event filter, because Plasma's desktop containment sits above the wallpaper
   item. This tracks the pointer only while the desktop window is exposed and
   clears state on leave.
+- Square-only mode renders a centered square per output, clears the surround
+  to the configured color, maps pointer coordinates into the square, and
+  reinitializes the simulation when toggled so pond coordinates stay valid.
 - KDE Night Light transitions are read via QtDBus on the GUI thread and cached
   for the render thread's lighting uniform.
 - QML config (`contents/config/main.xml` + `config.qml`) exposes grid, fps,
@@ -118,7 +125,8 @@ Current CTest cases:
   cursor behavior and deterministic replay.
 - `core` — `tests/test_core.c`, tests the public core API: initialization,
   advancement, frame integrity, determinism, noise isolation, cursor pulses,
-  aspect resizing and palette output.
+  aspect resizing, floating-plant drift/lotus attachment/ripple response and
+  palette output.
 - `snapshot` — runs the standalone binary's PNG snapshot mode and verifies the
   PNG signature and file size.
 - `cli_help` — verifies the standalone help output.
@@ -157,6 +165,6 @@ The Plasma package's QML imports its local `KoiBackend` extension plugin from
 | Shading and colour | [shaders/pond.frag](../shaders/pond.frag), [shaders/dots.frag](../shaders/dots.frag) |
 | Standalone Wayland outputs/snapshots | [src/wayland/main.c](../src/wayland/main.c) |
 | Plasma renderer and pointer tracking | [src/plasma/koi_wallpaper_item.cpp](../src/plasma/koi_wallpaper_item.cpp) |
-| Plasma settings and package | [src/plasma/package/org.kde.koi](../src/plasma/package/org.kde.koi) |
+| Plasma settings, square mode and package | [src/plasma/package/org.kde.koi](../src/plasma/package/org.kde.koi), [src/plasma/koi_wallpaper_item.cpp](../src/plasma/koi_wallpaper_item.cpp) |
 | Build options and subprojects | [CMakeLists.txt](../CMakeLists.txt), `src/*/CMakeLists.txt` |
 | Tests | [tests/](../tests) |

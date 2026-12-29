@@ -46,11 +46,18 @@ The wallpaper configuration panel exposes:
 - **Frame rate** — target frame rate
 - **Seed** — swim pattern seed (`0` chooses a random seed)
 - **Cursor interaction** — cursor ripples and curious fish
+- **Square only** — show a centered square pond on every output
+- **Square size** — side length of the square in logical pixels
+- **Surround color** — background color around the square (default black)
 
-The pond spans all active outputs with one shared simulation. Cursor
-interaction is active only while the pointer is over the exposed desktop, and
-Show Desktop (`Meta+D`) leaves the pond visible. Lighting follows KDE's
-Night Light sunrise/sunset configuration when available.
+The pond spans all active outputs with one shared simulation. In square-only
+mode each output gets its own centered square pond over the configured
+surround color. Cursor interaction is active only while the pointer is over
+the exposed desktop or square pond, and Show Desktop (`Meta+D`) leaves the
+pond visible. Lily pads and their lotus blossoms drift slowly and respond to
+water ripples with damped motion; visiting dragonflies track their landing
+pad. Lighting follows KDE's Night Light sunrise/sunset configuration when
+available.
 
 ## Standalone Wayland client
 
@@ -166,8 +173,8 @@ ctest --test-dir build --output-on-failure
 ```
 
 The CTest suite covers fish/ripple simulation behavior, the public core API
-(cursor state, aspect changes, palette, noise determinism), CLI help, and a
-snapshot PNG validation run.
+(cursor state, aspect changes, floating-plant drift and ripple response,
+palette, noise determinism), CLI help, and a snapshot PNG validation run.
 
 To generate the four reference snapshots under `build/`:
 

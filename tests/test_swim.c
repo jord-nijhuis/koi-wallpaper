@@ -133,9 +133,9 @@ int main(void) {
             }
             if (!flying && visit.time >= 0) {
                 Point pos = {dragon[0], dragon[1]};
-                const float *leaf = pads[visit.pad];
-                Point offset = sub(pos, (Point){leaf[0], leaf[1]});
-                assert(norm(offset) < .7f * leaf[2]);
+                const float *pose = pad_pose[visit.pad];
+                Point offset = sub(pos, (Point){pose[0], pose[1]});
+                assert(norm(offset) < .7f * pose[2]);
                 assert(dot(polar(-dragon[2] - 1.57079633f), visit.direction) > .999f);
                 if (was_flying) {
                     sides |= 1u << visit.side;

@@ -21,5 +21,17 @@
       <label>Cursor ripples and curious fish</label>
       <default>true</default>
     </entry>
+    <entry name="SquareOnly" type="Bool">
+      <label>Show only a centered square pond on each output</label>
+      <default>false</default>
+    </entry>
+    <entry name="SquareSize" type="Int">
+      <label>Square pond side in logical pixels</label>
+      <default>480</default>
+    </entry>
+    <entry name="SquareBackground" type="Color">
+      <label>Background color around the square pond</label>
+      <default>#000000</default>
+    </entry>
   </group>
 </kcfg>

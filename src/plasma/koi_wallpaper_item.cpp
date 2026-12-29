@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QColor>
 #include <QDateTime>
 #include <QDebug>
 #include <QEvent>
@@ -43,6 +44,8 @@ static QOpenGLFunctions_3_3_Core *GLF = nullptr;
 #define glBindTexture GLF->glBindTexture
 #define glBindVertexArray GLF->glBindVertexArray
 #define glCheckFramebufferStatus GLF->glCheckFramebufferStatus
+#define glClear GLF->glClear
+#define glClearColor GLF->glClearColor
 #define glCompileShader GLF->glCompileShader
 #define glCreateProgram GLF->glCreateProgram
 #define glCreateShader GLF->glCreateShader
@@ -71,6 +74,7 @@ static QOpenGLFunctions_3_3_Core *GLF = nullptr;
 #define glUniform1f GLF->glUniform1f
 #define glUniform1i GLF->glUniform1i
 #define glUniform2f GLF->glUniform2f
+#define glUniform2fv GLF->glUniform2fv
 #define glUniform3f GLF->glUniform3f
 #define glUniform4fv GLF->glUniform4fv
 #define glUseProgram GLF->glUseProgram
@@ -88,6 +92,8 @@ static uint g_seed;
 static qint64 g_last_ns;
 static QElapsedTimer g_clock;
 static KoiWallpaperItem *g_cursor_source;
+static bool g_square_only;
+static bool g_pending_reset;
 static float g_sun_rise = -1.f, g_sun_set = -1.f;
 static time_t g_sun_last;
 
@@ -112,7 +118,7 @@ static void update_layout_locked() {
         next.h == g_layout.h)
         return;
     g_layout = next;
-    if (g_engine_started)
+    if (g_engine_started && !g_square_only)
         koi_core_set_aspect(g_layout.aspect);
 }
 
@@ -120,7 +126,8 @@ struct KoiGpu {
     QOpenGLFunctions_3_3_Core *fn = nullptr;
     GLuint sim = 0, draw = 0, target = 0, layers[2] = {0, 0}, noise = 0, water_tex = 0, vao = 0;
     GLint t_loc = 0, lighting_loc = 0, joint_loc = 0, traits_loc = 0, dragon_loc = 0,
-          visitors_loc = 0, aspect_loc = 0, canvas_loc = 0, origin_loc = 0, pitch_loc = 0;
+          visitors_loc = 0, aspect_loc = 0, canvas_loc = 0, origin_loc = 0, pitch_loc = 0,
+          pads_loc = 0, lotus_loc = 0;
     int cells_w = 0, cells_h = 0, grid = 0, water_w = 0;
     float last_aspect = 0;
     bool ready = false;
@@ -180,6 +187,8 @@ struct KoiGpu {
         dragon_loc = glGetUniformLocation(sim, "dragon");
         visitors_loc = glGetUniformLocation(sim, "visitors");
         aspect_loc = glGetUniformLocation(sim, "aspect");
+        pads_loc = glGetUniformLocation(sim, "pads[0]");
+        lotus_loc = glGetUniformLocation(sim, "lotusPos[0]");
         glGenFramebuffers(1, &target);
         glUseProgram(draw);
         glUniform1i(glGetUniformLocation(draw, "colors"), 2);
@@ -207,12 +216,12 @@ struct KoiGpu {
                      noise_data);
         ready = true;
     }
-    void configure(const Layout &layout, int max_grid, float aspect, const float *pads) {
-        int g = layout.h / 4 < max_grid ? layout.h / 4 : max_grid;
+    void configure(int canvas_w, int canvas_h, float aspect, int max_grid) {
+        int g = canvas_h / 4 < max_grid ? canvas_h / 4 : max_grid;
         if (g < 1)
             g = 1;
-        float cell_pitch = (float)layout.h / g;
-        int cw = (int)ceilf((float)layout.w / cell_pitch);
+        float cell_pitch = (float)canvas_h / g;
+        int cw = (int)ceilf((float)canvas_w / cell_pitch);
         if (cw == cells_w && g == cells_h && aspect == last_aspect)
             return;
         bool first = cells_w == 0;
@@ -224,12 +233,6 @@ struct KoiGpu {
         glUniform2f(glGetUniformLocation(sim, "origin"), (cells_w - grid) * .5f, 0.f);
         glUniform1f(glGetUniformLocation(sim, "resolution"), (float)grid);
         glUniform1f(aspect_loc, aspect);
-        float drawn_pads[KOI_PADS][4];
-        for (int i = 0; i < KOI_PADS; i++) {
-            memcpy(drawn_pads[i], pads + i * 4, 4 * sizeof(float));
-            drawn_pads[i][0] = .5f + (drawn_pads[i][0] - .5f) * aspect;
-        }
-        glUniform4fv(glGetUniformLocation(sim, "pads[0]"), KOI_PADS, drawn_pads[0]);
         glBindFramebuffer(GL_FRAMEBUFFER, target);
         if (!first)
             glDeleteTextures(2, layers);
@@ -281,11 +284,17 @@ struct KoiGpu {
         glUniform2f(lighting_loc, warmth, night);
     }
     void render(const Layout &layout, const QRect &screen_rect, const QSize &fbo_size,
-                const KoiFrame &frame, int max_grid) {
+                const KoiFrame &frame, int max_grid, bool square_only, int square_size,
+                const QColor &background) {
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
         glDisable(GL_SCISSOR_TEST);
-        configure(layout, max_grid, layout.aspect, frame.pads);
+        const int side_log =
+            square_only ? qMin(square_size, qMin(screen_rect.width(), screen_rect.height())) : 0;
+        if (square_only)
+            configure(side_log, side_log, 1.f, max_grid);
+        else
+            configure(layout.w, layout.h, layout.aspect, max_grid);
         ensure_water(frame.water_x);
         glBindVertexArray(vao);
         glActiveTexture(GL_TEXTURE1);
@@ -299,6 +308,8 @@ struct KoiGpu {
         glUseProgram(sim);
         lighting(g_sun_rise, g_sun_set);
         glUniform1f(t_loc, (float)frame.elapsed);
+        glUniform4fv(pads_loc, KOI_PADS, frame.pad_pose);
+        glUniform2fv(lotus_loc, 3, frame.lotus);
         glUniform4fv(joint_loc, KOI_FISH * (KOI_BONES + 1), frame.joints);
         glUniform4fv(traits_loc, KOI_FISH, frame.traits);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, frame.water_stride);
@@ -314,13 +325,34 @@ struct KoiGpu {
         glUseProgram(draw);
         glBindFramebuffer(GL_FRAMEBUFFER, out_fbo);
         const int fw = fbo_size.width(), fh = fbo_size.height();
-        glViewport(0, 0, fw, fh);
-        float cell_pitch = (float)layout.h / grid;
-        glUniform3f(canvas_loc, (float)fh, 0.f, 0.f);
-        glUniform2f(origin_loc, (float)(screen_rect.x() - layout.x) / cell_pitch,
-                    (float)(screen_rect.y() - layout.y) / cell_pitch);
-        glUniform2f(pitch_loc, (float)fw * cell_pitch / (float)screen_rect.width(),
-                    (float)fh * cell_pitch / (float)screen_rect.height());
+        if (square_only) {
+            glViewport(0, 0, fw, fh);
+            glClearColor((float)background.redF(), (float)background.greenF(),
+                         (float)background.blueF(), 1.f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            const float scale_x = (float)fw / (float)screen_rect.width();
+            const float scale_y = (float)fh / (float)screen_rect.height();
+            int sqw = qRound(side_log * scale_x), sqh = qRound(side_log * scale_y);
+            if (sqw < 1)
+                sqw = 1;
+            if (sqh < 1)
+                sqh = 1;
+            const int x0 = (fw - sqw) / 2, y0 = (fh - sqh) / 2;
+            glViewport(x0, y0, sqw, sqh);
+            float cell_pitch = (float)side_log / grid;
+            glUniform3f(canvas_loc, (float)(y0 + sqh), (float)x0, 0.f);
+            glUniform2f(origin_loc, 0.f, 0.f);
+            glUniform2f(pitch_loc, (float)sqw * cell_pitch / (float)side_log,
+                        (float)sqh * cell_pitch / (float)side_log);
+        } else {
+            glViewport(0, 0, fw, fh);
+            float cell_pitch = (float)layout.h / grid;
+            glUniform3f(canvas_loc, (float)fh, 0.f, 0.f);
+            glUniform2f(origin_loc, (float)(screen_rect.x() - layout.x) / cell_pitch,
+                        (float)(screen_rect.y() - layout.y) / cell_pitch);
+            glUniform2f(pitch_loc, (float)fw * cell_pitch / (float)screen_rect.width(),
+                        (float)fh * cell_pitch / (float)screen_rect.height());
+        }
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     GLuint out_fbo = 0;
@@ -340,6 +372,9 @@ public:
         m_screen_rect = item->screenRect();
         m_max_grid = item->grid();
         m_seed = item->seed();
+        m_square_only = item->squareOnly();
+        m_square_size = item->squareSize();
+        m_square_background = item->squareBackground();
         QMutexLocker lock(&g_lock);
         if (g_layout.w <= 1) {
             if (!m_screen_rect.isEmpty()) {
@@ -350,10 +385,19 @@ public:
         if (!g_engine_started) {
             g_engine_started = true;
             g_seed = m_seed ? m_seed : (uint)QRandomGenerator::global()->generate();
-            koi_core_set_aspect(g_layout.aspect);
+            g_square_only = m_square_only;
+            koi_core_set_aspect(g_square_only ? 1.f : g_layout.aspect);
             koi_core_set_margin(0.f, 0.f);
             koi_core_init(g_seed);
             g_clock.start();
+            g_last_ns = g_clock.nsecsElapsed();
+            g_pending_reset = false;
+        } else if (g_pending_reset) {
+            g_pending_reset = false;
+            g_square_only = m_square_only;
+            koi_core_set_aspect(g_square_only ? 1.f : g_layout.aspect);
+            koi_core_set_margin(0.f, 0.f);
+            koi_core_init(g_seed);
             g_last_ns = g_clock.nsecsElapsed();
         }
         m_layout = g_layout;
@@ -391,7 +435,7 @@ public:
             QMutexLocker lock(&g_lock);
             frame = koi_core_frame();
             m_gpu->render(m_layout, m_screen_rect, framebufferObject()->size(), frame,
-                          m_max_grid);
+                          m_max_grid, m_square_only, m_square_size, m_square_background);
         }
     }
 
@@ -401,6 +445,9 @@ private:
     QRect m_screen_rect;
     int m_max_grid = 128;
     uint m_seed = 0;
+    bool m_square_only = false;
+    int m_square_size = 480;
+    QColor m_square_background = Qt::black;
 };
 
 static void refresh_sun_times() {
@@ -492,6 +539,34 @@ void KoiWallpaperItem::setCursorEnabled(bool v) {
         cursorLeave();
     emit cursorEnabledChanged();
 }
+void KoiWallpaperItem::setSquareOnly(bool v) {
+    if (v == m_squareOnly)
+        return;
+    m_squareOnly = v;
+    {
+        QMutexLocker lock(&g_lock);
+        g_square_only = v;
+        if (g_engine_started)
+            g_pending_reset = true;
+    }
+    emit squareOnlyChanged();
+    update();
+}
+void KoiWallpaperItem::setSquareSize(int v) {
+    v = v < 120 ? 120 : (v > 2160 ? 2160 : v);
+    if (v == m_squareSize)
+        return;
+    m_squareSize = v;
+    emit squareSizeChanged();
+    update();
+}
+void KoiWallpaperItem::setSquareBackground(const QColor &v) {
+    if (v == m_squareBackground)
+        return;
+    m_squareBackground = v;
+    emit squareBackgroundChanged();
+    update();
+}
 QRect KoiWallpaperItem::screenRect() const {
     QMutexLocker lock(&g_lock);
     return m_screenRect;
@@ -499,10 +574,14 @@ QRect KoiWallpaperItem::screenRect() const {
 void KoiWallpaperItem::refreshScreen() {
     QMutexLocker lock(&g_lock);
     update_layout_locked();
-    if (window() && window()->screen())
-        m_screenRect = window()->screen()->geometry();
-    else if (QScreen *primary = QGuiApplication::primaryScreen())
-        m_screenRect = primary->geometry();
+    QScreen *screen = window() && window()->screen() ? window()->screen()
+                                                     : QGuiApplication::primaryScreen();
+    if (screen) {
+        const QRect g = screen->geometry();
+        const int w = width() > 0 ? qRound(width()) : g.width();
+        const int h = height() > 0 ? qRound(height()) : g.height();
+        m_screenRect = QRect(g.x(), g.y(), w, h);
+    }
 }
 void KoiWallpaperItem::componentComplete() {
     QQuickFramebufferObject::componentComplete();
@@ -546,10 +625,21 @@ void KoiWallpaperItem::cursorMove(qreal x, qreal y) {
     refreshScreen();
     QMutexLocker lock(&g_lock);
     QPointF global = m_screenRect.topLeft() + QPointF(x, y);
-    float xmin = .5f - .5f * g_layout.aspect, xmax = .5f + .5f * g_layout.aspect;
-    float px = xmin + (float)(global.x() - g_layout.x) / (float)g_layout.h;
-    float py = (float)(global.y() - g_layout.y) / (float)g_layout.h;
-    bool inside = px >= xmin && px <= xmax && py >= 0.f && py <= 1.f;
+    float px, py;
+    bool inside;
+    if (m_squareOnly) {
+        const int side = qMin(m_squareSize, qMin(m_screenRect.width(), m_screenRect.height()));
+        const float left = m_screenRect.x() + (m_screenRect.width() - side) * .5f;
+        const float top = m_screenRect.y() + (m_screenRect.height() - side) * .5f;
+        px = (float)(global.x() - left) / side;
+        py = (float)(global.y() - top) / side;
+        inside = px >= 0.f && px <= 1.f && py >= 0.f && py <= 1.f;
+    } else {
+        float xmin = .5f - .5f * g_layout.aspect, xmax = .5f + .5f * g_layout.aspect;
+        px = xmin + (float)(global.x() - g_layout.x) / (float)g_layout.h;
+        py = (float)(global.y() - g_layout.y) / (float)g_layout.h;
+        inside = px >= xmin && px <= xmax && py >= 0.f && py <= 1.f;
+    }
     g_cursor_source = this;
     koi_core_cursor_set(px, py, inside);
 }

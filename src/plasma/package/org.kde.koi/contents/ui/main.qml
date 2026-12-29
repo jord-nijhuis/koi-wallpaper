@@ -12,6 +12,9 @@ WallpaperItem {
         fps: root.configuration.Fps || 30
         seed: root.configuration.Seed || 0
         cursorEnabled: root.configuration.Cursor !== false
+        squareOnly: root.configuration.SquareOnly === true
+        squareSize: root.configuration.SquareSize || 480
+        squareBackground: root.configuration.SquareBackground || "#000000"
     }
 
     Timer {
