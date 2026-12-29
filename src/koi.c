@@ -61,6 +61,13 @@ static void stop(int sig) {
     (void)sig;
     stopped = 1;
 }
+static void catch_stop(void) {
+    struct sigaction action = {.sa_handler = stop};
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = 0; // Let signals interrupt poll()/ppoll() for a prompt exit.
+    sigaction(SIGTERM, &action, NULL);
+    sigaction(SIGINT, &action, NULL);
+}
 static _Noreturn void die(const char *s) {
     fprintf(stderr, "koi: %s\n", s);
     exit(1);
@@ -346,6 +353,7 @@ struct Screen {
     struct wp_viewport *view;
     struct wp_fractional_scale_v1 *frac;
     struct wl_egl_window *egl_win;
+    struct wl_callback *frame_cb;
     EGLSurface egl_surf;
     int scale;
     int log_w, log_h, native_w, native_h;
@@ -1207,11 +1215,24 @@ static void closed(void *data, struct zwlr_layer_surface_v1 *layer) {
 }
 static const struct zwlr_layer_surface_v1_listener layer_events = {configure, closed};
 static void frame_done(void *data, struct wl_callback *cb, uint32_t time) {
-    ((struct Screen *)data)->ready = true;
+    struct Screen *s = data;
+    if (s->frame_cb == cb) {
+        s->frame_cb = NULL;
+        s->ready = true;
+    }
     (void)time;
     wl_callback_destroy(cb);
 }
 static const struct wl_callback_listener frame_listener = {frame_done};
+static void request_frame(struct Screen *s) {
+    if (s->frame_cb) {
+        wl_callback_destroy(s->frame_cb);
+        s->frame_cb = NULL;
+    }
+    s->frame_cb = wl_surface_frame(s->surf);
+    wl_callback_add_listener(s->frame_cb, &frame_listener, s);
+    s->ready = false;
+}
 
 // Release all Wayland and EGL resources for one output's surface. Called from
 // zwlr_layer_surface_v1.closed or wl_registry.global_remove.
@@ -1235,6 +1256,10 @@ static void destroy_screen(struct Screen *s) {
     if (s->layer) {
         zwlr_layer_surface_v1_destroy(s->layer);
         s->layer = NULL;
+    }
+    if (s->frame_cb) {
+        wl_callback_destroy(s->frame_cb);
+        s->frame_cb = NULL;
     }
     if (s->view) {
         wp_viewport_destroy(s->view);
@@ -1457,16 +1482,22 @@ static struct wl_egl_window *open_desktop(void) {
             return screens[i].egl_win;
     die("No usable Wayland outputs found.");
 }
+static bool all_configured(void) {
+    for (int i = 0; i < MAX_OUTPUTS; i++)
+        if (screens[i].active && (!screens[i].configured || !screens[i].egl_surf))
+            return false;
+    return true;
+}
 static bool all_ready(void) {
     for (int i = 0; i < MAX_OUTPUTS; i++)
-        if (screens[i].active &&
-            (!screens[i].configured || !screens[i].ready || !screens[i].egl_surf))
+        if (screens[i].active && (!screens[i].configured || !screens[i].ready ||
+                                  !screens[i].egl_surf))
             return false;
     return true;
 }
 static void run(struct wl_egl_window *window) {
     (void)window;
-    double last = now(), due = last;
+    double last = now(), due = last, last_ready = last;
     double start = last;
     clock_t cpu = clock();
     unsigned long frames = 0;
@@ -1475,16 +1506,14 @@ static void run(struct wl_egl_window *window) {
         if (wl_display_dispatch_pending(display) < 0)
             break;
         double t = now();
+        if (screen_count > 0 && all_ready())
+            last_ready = t;
         if (screen_count > 0 && all_ready() && t >= due) {
             // Register callbacks before the commits in paint(), otherwise the
             // compositor has no frame to acknowledge and would stall.
-            for (int i = 0; i < MAX_OUTPUTS; i++) {
-                if (!screens[i].active)
-                    continue;
-                screens[i].ready = false;
-                wl_callback_add_listener(wl_surface_frame(screens[i].surf), &frame_listener,
-                                         &screens[i]);
-            }
+            for (int i = 0; i < MAX_OUTPUTS; i++)
+                if (screens[i].active)
+                    request_frame(&screens[i]);
             // Freeze the simulation while frame callbacks are suspended.
             poll_cursor();
             advance(fmin(t - last, .10));
@@ -1497,9 +1526,31 @@ static void run(struct wl_egl_window *window) {
                 due = t + 1. / fps;
             continue;
         }
+        if (screen_count > 0 && all_configured() && !all_ready() && t - last_ready >= 1.0) {
+            // A suspend/resume or DPMS cycle can drop pending frame
+            // callbacks. Re-present without advancing the simulation to kick
+            // the compositor into sending a fresh callback.
+            DBG("frame callback timed out, re-presenting\n");
+            full_damage = true;
+            for (int i = 0; i < MAX_OUTPUTS; i++)
+                if (screens[i].active)
+                    request_frame(&screens[i]);
+            paint();
+            frames++;
+            last_ready = t;
+            continue;
+        }
         if (wl_display_flush(display) < 0 && errno != EAGAIN)
             break;
-        int timeout = screen_count > 0 && all_ready() ? (int)ceil(1000. * (due - t)) : -1;
+        int timeout = -1;
+        if (screen_count > 0 && all_configured()) {
+            if (all_ready()) {
+                timeout = (int)ceil(1000. * (due - t));
+            } else {
+                double remaining = last_ready + 1.0 - t;
+                timeout = remaining > 0 ? (int)ceil(1000. * remaining) : 1;
+            }
+        }
         int n = poll(&fd, 1, timeout);
         if (n < 0 && errno == EINTR)
             continue;
@@ -1585,8 +1636,7 @@ int main(int argc, char **argv) {
     if (image) {
         snapshot(image, seconds);
     } else {
-        signal(SIGTERM, stop);
-        signal(SIGINT, stop);
+        catch_stop();
         init_cursor();
         open_desktop();
         start_gpu();
