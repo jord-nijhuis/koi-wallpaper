@@ -1,6 +1,11 @@
 #!/bin/sh
 # Exercise both surface layouts on a private, in-memory Wayland display.
 set -eu
+KOI=${KOI:-./build/koi}
+if [ ! -x "$KOI" ]; then
+    echo "Koi binary not found at $KOI; build it first or set KOI=path/to/koi" >&2
+    exit 1
+fi
 runtime=$(mktemp -d)
 export XDG_RUNTIME_DIR="$runtime" WLR_BACKENDS=headless WLR_RENDERER=pixman
 export WLR_LIBINPUT_NO_DEVICES=1 LIBGL_ALWAYS_SOFTWARE=1
@@ -32,11 +37,11 @@ if [ -z "${WAYLAND_DISPLAY:-}" ]; then
     cat "$runtime/sway.log" >&2
     exit 1
 fi
-./koi --check
+"$KOI" --check
 for mode in desktop square; do
     set -- --size 360 --stats --fps 30 --seed 72
     if [ "$mode" = square ]; then set -- "$@" --square-only; fi
-    ./koi "$@" 2>"$runtime/client.log" &
+    "$KOI" "$@" 2>"$runtime/client.log" &
     client=$!
     sleep 2
     if ! kill "$client" 2>/dev/null; then

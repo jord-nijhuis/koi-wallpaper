@@ -1,93 +1,162 @@
-# How Koi renders the pond
+# How Koi is built
 
-[Back to setup](../README.md) · [Build rules](../Makefile) · [Simulation tests](../tests/test_swim.c)
+[Back to setup](../README.md) · [Build root](../CMakeLists.txt) · [Simulation tests](../tests/test_swim.c)
 
-## From a tail stroke to a reflection
+Koi is a shared C simulation with two frontends and a CMake-driven build.
 
-1. [Swimming](../src/core/swim.h) advances in 1/120-second steps. Each fish
-   chooses a target, avoids neighbours, changes speed and flexes a spine of
-   14 segments. Pond coordinates run from 0 to 1 with the origin at top left.
-2. [Excursions](../src/core/excursion.h) use independent timers. A fish needs
-   enough space past the bank to turn. A tail flick inside the pond sends a
-   small impulse, while an arriving fish sends a stronger one from the point
-   where its nose crosses the edge.
-3. [Water](../src/core/water.h) propagates those impulses at 60 Hz on an 80 × 80
-   grid. Mirrored borders reflect waves back into the pond. Damping lets
-   overlapping ripples fade.
-4. [The pond shader](../shaders/pond.frag) uses the slope of that surface to
-   shift reflections and refract the fish. It writes colour and stroke shape
-   to separate textures. The pond uses up to 112 × 112 cells.
-5. [The final pass](../shaders/dots.frag) resolves each stroke at the output
-   resolution. Increasing the window scale keeps the same composition and
-   adds pixels to the strokes.
+## Repository layout
 
-[Flight](../src/core/flight.h) supplies the lily pad positions to both the renderer
-and the dragonfly. Its path straightens as it lands, so the body stays aligned
-with the final approach.
+```text
+CMakeLists.txt          root project, options, subprojects, CTest
+cmake/EmbedShader.cmake converts shader sources into C include arrays
+src/core/               shared simulation library (Koi::Core)
+  koi_core.h/.c         public C API, frame snapshot, cursor/palette helpers
+  swim.h                fish kinematics and steering
+  excursion.h           trips, ripples, cursor step, dragonfly scheduling
+  flight.h              dragonfly path and lily-pad geometry
+  water.h               damped wave heightmap
+src/wayland/            standalone Wayland/EGL frontend
+  main.c                executable entry point, layer-shell surfaces, snapshots
+src/plasma/             Plasma 6 wallpaper plugin
+  plugin.cpp            QML extension registration
+  koi_wallpaper_item.*  QQuickFramebufferObject renderer and pointer filter
+  package/org.kde.koi/  metadata, config schema, QML wallpaper/config UI
+shaders/                pond.frag (simulation pass) and dots.frag (present pass)
+protocol/layer.xml      layer-shell declarations for the standalone client
+tests/                  test_swim.c, test_core.c, CheckSnapshot.cmake
+```
+
+Each source directory is an independent CMake subproject:
+
+- `src/core/CMakeLists.txt` builds `koi-core` (`Koi::Core` alias) and generates
+  `pond.inc` / `dots.inc` into its build include directory.
+- `src/wayland/CMakeLists.txt` finds Wayland/EGL/GLES/PNG (and optional
+  DBus/X11) and generates protocol bindings.
+- `src/plasma/CMakeLists.txt` finds Qt 6 Quick/Gui/OpenGL/Qml/DBus, builds the
+  QML plugin library, and installs the wallpaper package under
+  `share/plasma/wallpapers/org.kde.koi`.
+
+Root options:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+    -DKOI_BUILD_WAYLAND=ON -DKOI_BUILD_PLASMA=ON
+```
+
+## Simulation core
+
+1. [`koi_core_init`](../src/core/koi_core.c) resets and spawns the fish.
+2. [`koi_core_advance`](../src/core/koi_core.c) advances fixed 1/120-second
+   simulation steps, moving fish, steering, updating water and scheduling
+   excursions.
+3. [`koi_core_frame`](../src/core/koi_core.c) returns a self-contained snapshot
+   of the simulation state for rendering: joints, traits, dragonfly, pads,
+   water pixels and visitor bitmask.
+4. Cursor input enters through `koi_core_cursor_set(px, py, active)` in pond
+   coordinates; the core emits ripples and fish curiosity while active.
+5. `koi_core_set_aspect` keeps the water lattice square in physical space;
+   `koi_core_palette` provides the sunrise/sunset lighting palette.
+
+The core has no Wayland, EGL or Qt dependencies and is testable headlessly.
+
+## Rendering pipeline
+
+Both frontends use the same shader files, embedded into C arrays at build time:
+
+1. `pond.frag` simulates pond pigment and stroke marks into two low-resolution
+   render targets (colors and marks), using fish spines and the water heightmap.
+2. `dots.frag` resolves those marks into final output pixels at display
+   resolution.
+
+### Standalone Wayland frontend
+
+- Creates one `zwlr_layer_surface_v1` per output on the `desktop` scope so KWin
+  treats it as wallpaper/desktop content.
+- Uses `xdg-output` logical layout to give each output a viewport into one
+  shared pond.
+- Renders on the GPU with EGL/OpenGL ES 3 and submits frames to Wayland.
+- Handles frame callbacks defensively: pending callbacks are tracked per output
+  and re-presented if a suspend/DPMS cycle loses them.
+- On KDE, a small KWin script reports pointer position and whether the pointer
+  is over an application window/panel; elsewhere an optional XWayland
+  `XQueryPointer` fallback is used.
+- The live loop uses `--fps`, `--grid`, `--output`, and cursor options; the
+  snapshot mode uses surfaceless EGL and `--snapshot`.
+
+### Plasma wallpaper plugin
+
+- `KoiWallpaperItem` is a `QQuickFramebufferObject` embedded in Plasma's
+  `WallpaperItem` QML root.
+- Each output wallpaper item has its own GL resources and draws its viewport
+  from the shared `Koi::Core` simulation state, giving one continuous pond
+  across monitors.
+- Pointer hover events are observed on each output's `QQuickWindow` through an
+  event filter, because Plasma's desktop containment sits above the wallpaper
+  item. This tracks the pointer only while the desktop window is exposed and
+  clears state on leave.
+- KDE Night Light transitions are read via QtDBus on the GUI thread and cached
+  for the render thread's lighting uniform.
+- QML config (`contents/config/main.xml` + `config.qml`) exposes grid, fps,
+  seed and cursor interaction in Plasma's wallpaper settings.
+- Because it is Plasma's own wallpaper, Show Desktop, lock screen, Activities
+  and virtual desktops are handled by Plasma/KWin naturally.
+
+## Tests and checks
+
+CTest is the primary test entry point:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Current CTest cases:
+
+- `simulation` — `tests/test_swim.c`, long-running headless simulation
+  regression covering 20 seeds, layout margins, trips, returns, dragonfly,
+  cursor behavior and deterministic replay.
+- `core` — `tests/test_core.c`, tests the public core API: initialization,
+  advancement, frame integrity, determinism, noise isolation, cursor pulses,
+  aspect resizing and palette output.
+- `snapshot` — runs the standalone binary's PNG snapshot mode and verifies the
+  PNG signature and file size.
+- `cli_help` — verifies the standalone help output.
+
+Additional integration targets:
+
+```sh
+cmake --build build --target snapshots
+KOI=./build/koi sh tests/wayland.sh   # requires Sway
+```
+
+`tests/wayland.sh` starts a private headless Sway compositor and verifies both
+full-desktop and square-only layouts present multiple frames.
+
+## Install layout
+
+With `cmake --install build --prefix "$HOME/.local"`:
+
+```text
+bin/koi                                              standalone executable
+share/plasma/wallpapers/org.kde.koi/metadata.json    Plasma wallpaper package
+share/plasma/wallpapers/org.kde.koi/contents/...     QML, config and plugin .so
+```
+
+The Plasma package's QML imports its local `KoiBackend` extension plugin from
+`contents/ui/KoiBackend`, so no system-wide QML module install is required.
 
 ## Where to make changes
 
-| Goal | Start here |
+| Goal | Where |
 | --- | --- |
-| Adjust the times of day or colour transitions | `update_lighting` in [src/koi.c](../src/koi.c) or the Plasma plugin, and the light calculations in [pond.frag](../shaders/pond.frag) |
-| Change trip frequency or return speed | `reset_events`, `begin_trip` and `travel` in [src/core/excursion.h](../src/core/excursion.h) |
-| Adjust wave decay | `propagate` in [src/core/water.h](../src/core/water.h) |
-| Trace desktop layout and performance | `open_desktop`, `configure_grid`, `draw_areas` and `present` in [src/koi.c](../src/koi.c) |
-
-Keep the GLSL uniform array sizes in sync with the C constants for fish,
-joints and pads. Run `make` after a shader edit. The build embeds both
-shaders and generates the Wayland bindings under `build/`.
-
-Koi keeps one surface in place. It shades the pond and small rectangles
-around animals crossing the banks, and submits changed regions to EGL when
-supported. Frame callbacks pace the renderer. The simulation pauses when
-the compositor withholds callbacks. Use `./koi --stats` to inspect the
-renderer, canvas dimensions, frame rate and client CPU time.
-
-## Test a change
-
-The build is driven by CMake; the Makefile is a convenience wrapper. `src/core` contains the shared simulation library, while `src/koi.c` and `src/plasma` are the standalone Wayland and Plasma wallpaper frontends.
-
-Run from the repository root.
-
-```sh
-make test         # simulation only
-make snapshots    # four PNG renders under build/
-make check        # both suites
-```
-
-The simulation covers 20 seeds across five layouts, each for ten simulated
-minutes. It checks coverage, joint lengths, reproducibility, overlapping
-trips, simultaneous returns, ripple timing, reflection, decay and dragonfly
-landings. PNG checks exercise both shaders at multiple sizes. They need a
-surfaceless EGL driver. For software rendering on Mesa, use
-`LIBGL_ALWAYS_SOFTWARE=1 make check`.
-
-For a live integration test, install Sway and Mesa's software renderer and
-run the following as a regular user.
-
-```sh
-make
-sh tests/wayland.sh
-```
-
-The script starts a private headless Sway server, checks the advertised
-protocols and verifies that both full desktop and square-only modes present
-multiple frames. It uses a temporary runtime directory and shuts down the
-test display on exit. It does not read your Sway configuration.
-
-[GitHub Actions](../.github/workflows/check.yml) runs these checks with GCC
-and Clang and exercises installation and removal under a temporary prefix.
-To change compilers locally, run `make clean` before `make CC=clang check`.
-
-## Packaging
-
-```sh
-make
-make install PREFIX=/usr DESTDIR="$PWD/build/package"
-```
-
-This stages `build/package/usr/bin/koi`. The binary links to the system
-Wayland, EGL, OpenGL ES, PNG and math libraries. It does not need any files
-from the source directory at runtime. Keep generated bindings, executables,
-recordings and test renders out of commits.
+| Fish steering, swimming, spines | [src/core/swim.h](../src/core/swim.h) |
+| Trips, ripples, cursor/excursion timing | [src/core/excursion.h](../src/core/excursion.h) |
+| Water wave solver | [src/core/water.h](../src/core/water.h) |
+| Public core API / frame bounds | [src/core/koi_core.c](../src/core/koi_core.c) |
+| Shading and colour | [shaders/pond.frag](../shaders/pond.frag), [shaders/dots.frag](../shaders/dots.frag) |
+| Standalone Wayland outputs/snapshots | [src/wayland/main.c](../src/wayland/main.c) |
+| Plasma renderer and pointer tracking | [src/plasma/koi_wallpaper_item.cpp](../src/plasma/koi_wallpaper_item.cpp) |
+| Plasma settings and package | [src/plasma/package/org.kde.koi](../src/plasma/package/org.kde.koi) |
+| Build options and subprojects | [CMakeLists.txt](../CMakeLists.txt), `src/*/CMakeLists.txt` |
+| Tests | [tests/](../tests) |

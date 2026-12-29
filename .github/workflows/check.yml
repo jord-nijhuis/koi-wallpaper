@@ -8,30 +8,37 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       matrix:
-        cc: [gcc, clang]
+        include:
+          - cc: gcc
+            cxx: g++
+          - cc: clang
+            cxx: clang++
     env:
       CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
       LIBGL_ALWAYS_SOFTWARE: '1'
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Install build and headless rendering dependencies
+      - name: Install build and test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang pkg-config libwayland-dev \
-            wayland-protocols libegl-dev libgles-dev libpng-dev libegl-mesa0 \
-            libgl1-mesa-dri sway
-      - name: Simulate fish and render snapshots
-        run: make -j2 check
+          sudo apt-get install -y build-essential clang cmake pkg-config \
+            libwayland-dev wayland-protocols libegl-dev libgles-dev \
+            libpng-dev libegl-mesa0 libgl1-mesa-dri sway
+      - name: Configure, build and run CTest
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DKOI_BUILD_PLASMA=OFF
+          cmake --build build
+          ctest --test-dir build --output-on-failure
       - name: Exercise both layouts on a private Sway display
-        run: sh tests/wayland.sh
+        run: KOI=./build/koi sh tests/wayland.sh
       - name: Check the installed binary from outside the source tree
         run: |
-          make install PREFIX="$RUNNER_TEMP/koi-test"
+          cmake --install build --prefix "$RUNNER_TEMP/koi-test"
           (cd "$RUNNER_TEMP" && ./koi-test/bin/koi --snapshot check.png && test -s check.png)
-          make uninstall PREFIX="$RUNNER_TEMP/koi-test"
-          test ! -e "$RUNNER_TEMP/koi-test/bin/koi"
+          rm -rf "$RUNNER_TEMP/koi-test"
