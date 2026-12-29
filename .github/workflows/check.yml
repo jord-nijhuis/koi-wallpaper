@@ -28,8 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang cmake pkg-config \
-            libwayland-dev wayland-protocols libegl-dev libgles-dev \
-            libpng-dev libegl-mesa0 libgl1-mesa-dri sway
+            libwayland-dev wayland-protocols libegl-dev libgl-dev libpng-dev libegl-mesa0 libgl1-mesa-dri sway
       - name: Configure, build and run CTest
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DKOI_BUILD_PLASMA=OFF

@@ -1,4 +1,4 @@
-#version 300 es
+#version 330 core
 precision highp float;
 // Each cell stores a pigment plus the length, thickness, angle and
 // squareness of the little stroke that carries that pigment.

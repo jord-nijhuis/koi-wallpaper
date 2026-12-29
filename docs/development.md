@@ -11,12 +11,19 @@ CMakeLists.txt          root project, options, subprojects, CTest
 cmake/EmbedShader.cmake converts shader sources into C include arrays
 src/core/               shared simulation library (Koi::Core)
   koi_core.h/.c         public C API, frame snapshot, cursor/palette helpers
+  koi_render.h/.c       shared OpenGL 3.3 renderer (dispatch table based)
   swim.h                fish kinematics and steering
   excursion.h           trips, ripples, cursor step, dragonfly scheduling
   flight.h              dragonfly path and lily-pad geometry
   water.h               damped wave heightmap
 src/wayland/            standalone Wayland/EGL frontend
-  main.c                executable entry point, layer-shell surfaces, snapshots
+  main.c                small entry point/orchestration
+  options.c             getopt_long CLI parsing and help
+  common.c              utility/timeout/signal helpers
+  lighting.c            KDE Night Light D-Bus palette lookup
+  cursor.c              KWin pointer helper and XWayland fallback
+  renderer.c            EGL OpenGL 3.3 Core context and snapshot readback
+  desktop.c             Wayland outputs, layer surfaces, layout and run loop
 src/plasma/             Plasma 6 wallpaper plugin
   plugin.cpp            QML extension registration
   koi_wallpaper_item.*  QQuickFramebufferObject renderer and pointer filter
@@ -28,9 +35,9 @@ tests/                  test_swim.c, test_core.c, CheckSnapshot.cmake
 
 Each source directory is an independent CMake subproject:
 
-- `src/core/CMakeLists.txt` builds `koi-core` (`Koi::Core` alias) and generates
-  `pond.inc` / `dots.inc` into its build include directory.
-- `src/wayland/CMakeLists.txt` finds Wayland/EGL/GLES/PNG (and optional
+- `src/core/CMakeLists.txt` builds `koi-core` (`Koi::Core` alias), including
+  the shared GL renderer, and generates `pond.inc` / `dots.inc`.
+- `src/wayland/CMakeLists.txt` finds Wayland/EGL/OpenGL/PNG (and optional
   DBus/X11) and generates protocol bindings.
 - `src/plasma/CMakeLists.txt` finds Qt 6 Quick/Gui/OpenGL/Qml/DBus, builds the
   QML plugin library, and installs the wallpaper package under
@@ -67,12 +74,24 @@ The core has no Wayland, EGL or Qt dependencies and is testable headlessly.
 
 ## Rendering pipeline
 
-Both frontends use the same shader files, embedded into C arrays at build time:
+Both frontends use the same shader files, embedded into C arrays at build time
+and driven by the shared `koi_render` pipeline in `src/core`:
 
 1. `pond.frag` simulates pond pigment and stroke marks into two low-resolution
    render targets (colors and marks), using fish spines and the water heightmap.
 2. `dots.frag` resolves those marks into final output pixels at display
    resolution.
+
+The shared renderer takes a `KoiGL` function-pointer table:
+- standalone fills it from `eglGetProcAddress`/`dlsym` after requesting an
+  OpenGL 3.3 Core context via EGL;
+- Plasma fills it with wrappers around `QOpenGLFunctions_3_3_Core`.
+
+Both frontends use `#version 330 core` shaders directly. `koi_render` owns
+shader compilation, noise/water textures, the simulation FBO, grid
+configuration, frame upload, simulation pass and final presentation pass.
+Frontends only own surface/window lifecycles, target viewport selection,
+lighting data and (for standalone) PNG readback.
 
 ### Standalone Wayland frontend
 
@@ -80,7 +99,7 @@ Both frontends use the same shader files, embedded into C arrays at build time:
   treats it as wallpaper/desktop content.
 - Uses `xdg-output` logical layout to give each output a viewport into one
   shared pond.
-- Renders on the GPU with EGL/OpenGL ES 3 and submits frames to Wayland.
+- Renders on the GPU with EGL/OpenGL 3.3 Core and submits frames to Wayland.
 - Handles frame callbacks defensively: pending callbacks are tracked per output
   and re-presented if a suspend/DPMS cycle loses them.
 - On KDE, a small KWin script reports pointer position and whether the pointer

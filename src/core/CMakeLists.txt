@@ -1,4 +1,4 @@
-add_library(koi-core STATIC koi_core.c)
+add_library(koi-core STATIC koi_core.c koi_render.c)
 add_library(Koi::Core ALIAS koi-core)
 
 target_compile_features(koi-core PUBLIC c_std_11)

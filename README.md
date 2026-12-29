@@ -10,8 +10,8 @@ two frontends:
 - **Standalone `koi` binary** — Wayland client for non-KDE compositors, plus
   offline PNG snapshots and CLI use.
 
-Koi renders with OpenGL ES / OpenGL and ships its shaders inside the compiled
-plugins.
+Koi renders with OpenGL 3.3 Core and ships its shaders inside the compiled
+frontends.
 
 ![A red and white koi and a gold koi swimming out onto the desktop on opposite sides of the pond](docs/pond.png)
 
@@ -112,7 +112,7 @@ Snapshots use surfaceless EGL and exit without opening a desktop surface:
 ### Core and standalone client
 
 - C11 compiler, CMake 3.20 or newer, pkg-config
-- Wayland client, EGL, OpenGL ES 3, libpng, `wayland-scanner`
+- Wayland client, EGL, OpenGL 3.3 Core, libpng, `wayland-scanner`
 - Wayland protocol XML files for viewporter, xdg-shell, fractional-scale and
   xdg-output
 - Optional: `dbus-1` for KDE lighting/cursor helpers, `libX11` for the XWayland
@@ -129,7 +129,7 @@ Debian/Ubuntu:
 ```sh
 sudo apt update
 sudo apt install build-essential cmake pkg-config libwayland-dev wayland-protocols \
-    libegl-dev libgles-dev libpng-dev
+    libegl-dev libgl-dev libpng-dev
 ```
 
 ### Plasma plugin
@@ -148,9 +148,10 @@ skips the Plasma plugin while still building the standalone client. Use
 
 ```text
 src/
-  core/       shared simulation, water solver, shader embedding, koi-core API
-    C API: koi_core.h
-  wayland/    standalone Wayland/EGL frontend ("koi" executable)
+  core/       shared simulation, water solver, shader embedding and shared
+              OpenGL 3.3 renderer (koi_render.c)
+  wayland/    standalone Wayland/EGL frontend ("koi" executable), split into
+              main, options, common, lighting, cursor, renderer and desktop
   plasma/     Plasma 6 wallpaper plugin (Qt Quick FBO frontend + package)
 shaders/      pond.frag and dots.frag shared by both frontends
 protocol/     layer-shell XML used by the standalone client

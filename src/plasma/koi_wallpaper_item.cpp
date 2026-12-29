@@ -1,5 +1,6 @@
 #include "koi_wallpaper_item.h"
 #include "koi_core.h"
+#include "koi_render.h"
 
 #include <QByteArray>
 #include <QDBusConnection>
@@ -26,59 +27,6 @@
 #include <cmath>
 #include <cstring>
 #include <ctime>
-
-static const char vertex_src[] = "#version 300 es\n"
-                                 "void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);"
-                                 "gl_Position=vec4(p*2.-1.,0.,1.);}";
-static const char sim_src[] = {
-#include "pond.inc"
-    0};
-static const char draw_src[] = {
-#include "dots.inc"
-    0};
-
-static QOpenGLFunctions_3_3_Core *GLF = nullptr;
-#define glActiveTexture GLF->glActiveTexture
-#define glAttachShader GLF->glAttachShader
-#define glBindFramebuffer GLF->glBindFramebuffer
-#define glBindTexture GLF->glBindTexture
-#define glBindVertexArray GLF->glBindVertexArray
-#define glCheckFramebufferStatus GLF->glCheckFramebufferStatus
-#define glClear GLF->glClear
-#define glClearColor GLF->glClearColor
-#define glCompileShader GLF->glCompileShader
-#define glCreateProgram GLF->glCreateProgram
-#define glCreateShader GLF->glCreateShader
-#define glDeleteShader GLF->glDeleteShader
-#define glDeleteTextures GLF->glDeleteTextures
-#define glDisable GLF->glDisable
-#define glDrawArrays GLF->glDrawArrays
-#define glDrawBuffers GLF->glDrawBuffers
-#define glFramebufferTexture2D GLF->glFramebufferTexture2D
-#define glGenFramebuffers GLF->glGenFramebuffers
-#define glGenTextures GLF->glGenTextures
-#define glGenVertexArrays GLF->glGenVertexArrays
-#define glGetProgramInfoLog GLF->glGetProgramInfoLog
-#define glGetProgramiv GLF->glGetProgramiv
-#define glGetShaderInfoLog GLF->glGetShaderInfoLog
-#define glGetShaderiv GLF->glGetShaderiv
-#define glGetString GLF->glGetString
-#define glGetUniformLocation GLF->glGetUniformLocation
-#define glLinkProgram GLF->glLinkProgram
-#define glPixelStorei GLF->glPixelStorei
-#define glShaderSource GLF->glShaderSource
-#define glTexImage2D GLF->glTexImage2D
-#define glTexParameteri GLF->glTexParameteri
-#define glTexStorage2D GLF->glTexStorage2D
-#define glTexSubImage2D GLF->glTexSubImage2D
-#define glUniform1f GLF->glUniform1f
-#define glUniform1i GLF->glUniform1i
-#define glUniform2f GLF->glUniform2f
-#define glUniform2fv GLF->glUniform2fv
-#define glUniform3f GLF->glUniform3f
-#define glUniform4fv GLF->glUniform4fv
-#define glUseProgram GLF->glUseProgram
-#define glViewport GLF->glViewport
 
 struct Layout {
     int x = 0, y = 0, w = 1, h = 1;
@@ -122,246 +70,169 @@ static void update_layout_locked() {
         koi_core_set_aspect(g_layout.aspect);
 }
 
-struct KoiGpu {
-    QOpenGLFunctions_3_3_Core *fn = nullptr;
-    GLuint sim = 0, draw = 0, target = 0, layers[2] = {0, 0}, noise = 0, water_tex = 0, vao = 0;
-    GLint t_loc = 0, lighting_loc = 0, joint_loc = 0, traits_loc = 0, dragon_loc = 0,
-          visitors_loc = 0, aspect_loc = 0, canvas_loc = 0, origin_loc = 0, pitch_loc = 0,
-          pads_loc = 0, lotus_loc = 0;
-    int cells_w = 0, cells_h = 0, grid = 0, water_w = 0;
-    float last_aspect = 0;
-    bool ready = false;
+static QOpenGLFunctions_3_3_Core *GLF = nullptr;
 
-    GLuint compile_shader(GLenum type, const char *source) {
-        QByteArray ba(source);
-        const QByteArray version(reinterpret_cast<const char *>(glGetString(GL_VERSION)));
-        if (!version.contains("OpenGL ES")) {
-            int nl = ba.indexOf('\n');
-            if (nl >= 0)
-                ba.replace(0, nl, "#version 330 core");
-        }
-        GLuint shader = glCreateShader(type);
-        const char *ptr = ba.constData();
-        GLint len = ba.size();
-        glShaderSource(shader, 1, &ptr, &len);
-        glCompileShader(shader);
-        GLint ok = 0;
-        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
-        if (!ok) {
-            char log[4096];
-            glGetShaderInfoLog(shader, sizeof log, nullptr, log);
-            qWarning("koi: shader compile failed: %s", log);
-        }
-        return shader;
-    }
-    GLuint make_program(const char *fragment) {
-        GLuint p = glCreateProgram();
-        GLuint v = compile_shader(GL_VERTEX_SHADER, vertex_src);
-        GLuint f = compile_shader(GL_FRAGMENT_SHADER, fragment);
-        glAttachShader(p, v);
-        glAttachShader(p, f);
-        glLinkProgram(p);
-        glDeleteShader(v);
-        glDeleteShader(f);
-        GLint ok = 0;
-        glGetProgramiv(p, GL_LINK_STATUS, &ok);
-        if (!ok) {
-            char log[4096];
-            glGetProgramInfoLog(p, sizeof log, nullptr, log);
-            qWarning("koi: shader link failed: %s", log);
-        }
-        return p;
-    }
-    void init(int noise_seed) {
-        glGenVertexArrays(1, &vao);
-        glBindVertexArray(vao);
-        sim = make_program(sim_src);
-        draw = make_program(draw_src);
-        glUseProgram(sim);
-        glUniform1i(glGetUniformLocation(sim, "field"), 1);
-        glUniform1i(glGetUniformLocation(sim, "heights"), 4);
-        t_loc = glGetUniformLocation(sim, "time");
-        lighting_loc = glGetUniformLocation(sim, "lighting");
-        joint_loc = glGetUniformLocation(sim, "spine[0]");
-        traits_loc = glGetUniformLocation(sim, "traits[0]");
-        dragon_loc = glGetUniformLocation(sim, "dragon");
-        visitors_loc = glGetUniformLocation(sim, "visitors");
-        aspect_loc = glGetUniformLocation(sim, "aspect");
-        pads_loc = glGetUniformLocation(sim, "pads[0]");
-        lotus_loc = glGetUniformLocation(sim, "lotusPos[0]");
-        glGenFramebuffers(1, &target);
-        glUseProgram(draw);
-        glUniform1i(glGetUniformLocation(draw, "colors"), 2);
-        glUniform1i(glGetUniformLocation(draw, "marks"), 3);
-        canvas_loc = glGetUniformLocation(draw, "canvas");
-        origin_loc = glGetUniformLocation(draw, "origin");
-        pitch_loc = glGetUniformLocation(draw, "pitch");
-        uint32_t noise_data[256 * 256];
-        uint32_t state = noise_seed ? noise_seed : 1;
-        for (int i = 0; i < 256 * 256; i++) {
-            state += 0x9e3779b9u;
-            uint32_t v = state;
-            v = (v ^ (v >> 16)) * 0x7feb352du;
-            v = (v ^ (v >> 15)) * 0x846ca68bu;
-            noise_data[i] = v ^ (v >> 16);
-        }
-        glActiveTexture(GL_TEXTURE1);
-        glGenTextures(1, &noise);
-        glBindTexture(GL_TEXTURE_2D, noise);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 256, 0, GL_RGBA, GL_UNSIGNED_BYTE,
-                     noise_data);
-        ready = true;
-    }
-    void configure(int canvas_w, int canvas_h, float aspect, int max_grid) {
-        int g = canvas_h / 4 < max_grid ? canvas_h / 4 : max_grid;
-        if (g < 1)
-            g = 1;
-        float cell_pitch = (float)canvas_h / g;
-        int cw = (int)ceilf((float)canvas_w / cell_pitch);
-        if (cw == cells_w && g == cells_h && aspect == last_aspect)
-            return;
-        bool first = cells_w == 0;
-        cells_h = g;
-        cells_w = cw;
-        grid = g;
-        last_aspect = aspect;
-        glUseProgram(sim);
-        glUniform2f(glGetUniformLocation(sim, "origin"), (cells_w - grid) * .5f, 0.f);
-        glUniform1f(glGetUniformLocation(sim, "resolution"), (float)grid);
-        glUniform1f(aspect_loc, aspect);
-        glBindFramebuffer(GL_FRAMEBUFFER, target);
-        if (!first)
-            glDeleteTextures(2, layers);
-        const GLenum attachments[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-        for (int i = 0; i < 2; i++) {
-            glActiveTexture(GL_TEXTURE2 + i);
-            glGenTextures(1, &layers[i]);
-            glBindTexture(GL_TEXTURE_2D, layers[i]);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cells_w, cells_h, 0, GL_RGBA,
-                         GL_UNSIGNED_BYTE, nullptr);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, attachments[i], GL_TEXTURE_2D, layers[i], 0);
-        }
-        glDrawBuffers(2, attachments);
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            qWarning("koi: invalid simulation framebuffer");
-    }
-    void ensure_water(int wx) {
-        if (water_tex && wx == water_w)
-            return;
-        if (water_tex)
-            glDeleteTextures(1, &water_tex);
-        glActiveTexture(GL_TEXTURE4);
-        glGenTextures(1, &water_tex);
-        glBindTexture(GL_TEXTURE_2D, water_tex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, wx, KOI_WATER, 0, GL_RED, GL_FLOAT, nullptr);
-        water_w = wx;
-    }
-    void lighting(float rise, float set) {
-        static time_t last = (time_t)-1;
-        time_t stamp = time(NULL);
-        if (stamp == last)
-            return;
+static void wActiveTexture(KoiGLenum a) { GLF->glActiveTexture(a); }
+static void wAttachShader(KoiGLuint a, KoiGLuint b) { GLF->glAttachShader(a, b); }
+static void wBindFramebuffer(KoiGLenum a, KoiGLuint b) { GLF->glBindFramebuffer(a, b); }
+static void wBindTexture(KoiGLenum a, KoiGLuint b) { GLF->glBindTexture(a, b); }
+static void wBindVertexArray(KoiGLuint a) { GLF->glBindVertexArray(a); }
+static KoiGLenum wCheckFramebufferStatus(KoiGLenum a) { return GLF->glCheckFramebufferStatus(a); }
+static void wClear(KoiGLbitfield a) { GLF->glClear(a); }
+static void wClearColor(KoiGLfloat r, KoiGLfloat g, KoiGLfloat b, KoiGLfloat a) {
+    GLF->glClearColor(r, g, b, a);
+}
+static void wCompileShader(KoiGLuint a) { GLF->glCompileShader(a); }
+static KoiGLuint wCreateProgram() { return GLF->glCreateProgram(); }
+static KoiGLuint wCreateShader(KoiGLenum a) { return GLF->glCreateShader(a); }
+static void wDeleteProgram(KoiGLuint a) { GLF->glDeleteProgram(a); }
+static void wDeleteFramebuffers(KoiGLsizei n, const KoiGLuint *a) {
+    GLF->glDeleteFramebuffers(n, a);
+}
+static void wDeleteShader(KoiGLuint a) { GLF->glDeleteShader(a); }
+static void wDeleteTextures(KoiGLsizei n, const KoiGLuint *a) { GLF->glDeleteTextures(n, a); }
+static void wDeleteVertexArrays(KoiGLsizei n, const KoiGLuint *a) {
+    GLF->glDeleteVertexArrays(n, a);
+}
+static void wDisable(KoiGLenum a) { GLF->glDisable(a); }
+static void wDrawArrays(KoiGLenum a, KoiGLint b, KoiGLsizei c) { GLF->glDrawArrays(a, b, c); }
+static void wDrawBuffers(KoiGLsizei n, const KoiGLenum *a) { GLF->glDrawBuffers(n, a); }
+static void wFramebufferTexture2D(KoiGLenum a, KoiGLenum b, KoiGLenum c, KoiGLuint d,
+                                  KoiGLint e) {
+    GLF->glFramebufferTexture2D(a, b, c, d, e);
+}
+static void wGenFramebuffers(KoiGLsizei n, KoiGLuint *a) { GLF->glGenFramebuffers(n, a); }
+static void wGenTextures(KoiGLsizei n, KoiGLuint *a) { GLF->glGenTextures(n, a); }
+static void wGenVertexArrays(KoiGLsizei n, KoiGLuint *a) { GLF->glGenVertexArrays(n, a); }
+static KoiGLenum wGetError() { return GLF->glGetError(); }
+static void wGetProgramInfoLog(KoiGLuint a, KoiGLsizei b, KoiGLsizei *c, KoiGLchar *d) {
+    GLF->glGetProgramInfoLog(a, b, c, d);
+}
+static void wGetProgramiv(KoiGLuint a, KoiGLenum b, KoiGLint *c) { GLF->glGetProgramiv(a, b, c); }
+static void wGetShaderInfoLog(KoiGLuint a, KoiGLsizei b, KoiGLsizei *c, KoiGLchar *d) {
+    GLF->glGetShaderInfoLog(a, b, c, d);
+}
+static void wGetShaderiv(KoiGLuint a, KoiGLenum b, KoiGLint *c) { GLF->glGetShaderiv(a, b, c); }
+static const KoiGLubyte *wGetString(KoiGLenum a) { return GLF->glGetString(a); }
+static KoiGLint wGetUniformLocation(KoiGLuint a, const KoiGLchar *b) {
+    return GLF->glGetUniformLocation(a, b);
+}
+static void wLinkProgram(KoiGLuint a) { GLF->glLinkProgram(a); }
+static void wPixelStorei(KoiGLenum a, KoiGLint b) { GLF->glPixelStorei(a, b); }
+static void wReadPixels(KoiGLint a, KoiGLint b, KoiGLsizei c, KoiGLsizei d, KoiGLenum e,
+                        KoiGLenum f, void *g) {
+    GLF->glReadPixels(a, b, c, d, e, f, g);
+}
+static void wShaderSource(KoiGLuint a, KoiGLsizei b, const KoiGLchar *const *c,
+                          const KoiGLint *d) {
+    GLF->glShaderSource(a, b, c, d);
+}
+static void wTexImage2D(KoiGLenum a, KoiGLint b, KoiGLint c, KoiGLsizei d, KoiGLsizei e,
+                        KoiGLint f, KoiGLenum g, KoiGLenum h, const void *i) {
+    GLF->glTexImage2D(a, b, c, d, e, f, g, h, i);
+}
+static void wTexParameteri(KoiGLenum a, KoiGLenum b, KoiGLint c) { GLF->glTexParameteri(a, b, c); }
+static void wTexSubImage2D(KoiGLenum a, KoiGLint b, KoiGLint c, KoiGLint d, KoiGLsizei e,
+                           KoiGLsizei f, KoiGLenum g, KoiGLenum h, const void *i) {
+    GLF->glTexSubImage2D(a, b, c, d, e, f, g, h, i);
+}
+static void wUniform1f(KoiGLint a, KoiGLfloat b) { GLF->glUniform1f(a, b); }
+static void wUniform1i(KoiGLint a, KoiGLint b) { GLF->glUniform1i(a, b); }
+static void wUniform2f(KoiGLint a, KoiGLfloat b, KoiGLfloat c) { GLF->glUniform2f(a, b, c); }
+static void wUniform2fv(KoiGLint a, KoiGLsizei b, const KoiGLfloat *c) {
+    GLF->glUniform2fv(a, b, c);
+}
+static void wUniform3f(KoiGLint a, KoiGLfloat b, KoiGLfloat c, KoiGLfloat d) {
+    GLF->glUniform3f(a, b, c, d);
+}
+static void wUniform4fv(KoiGLint a, KoiGLsizei b, const KoiGLfloat *c) {
+    GLF->glUniform4fv(a, b, c);
+}
+static void wUseProgram(KoiGLuint a) { GLF->glUseProgram(a); }
+static void wViewport(KoiGLint a, KoiGLint b, KoiGLsizei c, KoiGLsizei d) {
+    GLF->glViewport(a, b, c, d);
+}
+
+static KoiGL g_gl_table;
+static bool g_gl_table_ready;
+static void init_gl_table() {
+    if (g_gl_table_ready)
+        return;
+    g_gl_table = (KoiGL){
+        .glActiveTexture = wActiveTexture,
+        .glAttachShader = wAttachShader,
+        .glBindFramebuffer = wBindFramebuffer,
+        .glBindTexture = wBindTexture,
+        .glBindVertexArray = wBindVertexArray,
+        .glCheckFramebufferStatus = wCheckFramebufferStatus,
+        .glClear = wClear,
+        .glClearColor = wClearColor,
+        .glCompileShader = wCompileShader,
+        .glCreateProgram = wCreateProgram,
+        .glCreateShader = wCreateShader,
+        .glDeleteProgram = wDeleteProgram,
+        .glDeleteFramebuffers = wDeleteFramebuffers,
+        .glDeleteShader = wDeleteShader,
+        .glDeleteTextures = wDeleteTextures,
+        .glDeleteVertexArrays = wDeleteVertexArrays,
+        .glDisable = wDisable,
+        .glDrawArrays = wDrawArrays,
+        .glDrawBuffers = wDrawBuffers,
+        .glFramebufferTexture2D = wFramebufferTexture2D,
+        .glGenFramebuffers = wGenFramebuffers,
+        .glGenTextures = wGenTextures,
+        .glGenVertexArrays = wGenVertexArrays,
+        .glGetError = wGetError,
+        .glGetProgramInfoLog = wGetProgramInfoLog,
+        .glGetProgramiv = wGetProgramiv,
+        .glGetShaderInfoLog = wGetShaderInfoLog,
+        .glGetShaderiv = wGetShaderiv,
+        .glGetString = wGetString,
+        .glGetUniformLocation = wGetUniformLocation,
+        .glLinkProgram = wLinkProgram,
+        .glPixelStorei = wPixelStorei,
+        .glReadPixels = wReadPixels,
+        .glShaderSource = wShaderSource,
+        .glTexImage2D = wTexImage2D,
+        .glTexParameteri = wTexParameteri,
+        .glTexSubImage2D = wTexSubImage2D,
+        .glUniform1f = wUniform1f,
+        .glUniform1i = wUniform1i,
+        .glUniform2f = wUniform2f,
+        .glUniform2fv = wUniform2fv,
+        .glUniform3f = wUniform3f,
+        .glUniform4fv = wUniform4fv,
+        .glUseProgram = wUseProgram,
+        .glViewport = wViewport,
+    };
+    g_gl_table_ready = true;
+}
+static void scene_lighting(float *warmth, float *night) {
+    static time_t last = (time_t)-1;
+    static float cached_warmth, cached_night;
+    const time_t stamp = time(NULL);
+    if (stamp != last) {
         last = stamp;
         const struct tm *local = localtime(&stamp);
         if (!local)
             return;
-        float hour = local->tm_hour + local->tm_min / 60.f + local->tm_sec / 3600.f;
-        float warmth, night;
-        koi_core_palette(hour, rise >= 0.f ? rise : 6.5f, set >= 0.f ? set : 17.5f, &warmth,
-                         &night);
-        glUniform2f(lighting_loc, warmth, night);
+        const float hour = local->tm_hour + local->tm_min / 60.f + local->tm_sec / 3600.f;
+        koi_core_palette(hour, g_sun_rise >= 0.f ? g_sun_rise : 6.5f,
+                         g_sun_set >= 0.f ? g_sun_set : 17.5f, &cached_warmth, &cached_night);
     }
-    void render(const Layout &layout, const QRect &screen_rect, const QSize &fbo_size,
-                const KoiFrame &frame, int max_grid, bool square_only, int square_size,
-                const QColor &background) {
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_BLEND);
-        glDisable(GL_SCISSOR_TEST);
-        const int side_log =
-            square_only ? qMin(square_size, qMin(screen_rect.width(), screen_rect.height())) : 0;
-        if (square_only)
-            configure(side_log, side_log, 1.f, max_grid);
-        else
-            configure(layout.w, layout.h, layout.aspect, max_grid);
-        ensure_water(frame.water_x);
-        glBindVertexArray(vao);
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, noise);
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, layers[0]);
-        glActiveTexture(GL_TEXTURE3);
-        glBindTexture(GL_TEXTURE_2D, layers[1]);
-        glActiveTexture(GL_TEXTURE4);
-        glBindTexture(GL_TEXTURE_2D, water_tex);
-        glUseProgram(sim);
-        lighting(g_sun_rise, g_sun_set);
-        glUniform1f(t_loc, (float)frame.elapsed);
-        glUniform4fv(pads_loc, KOI_PADS, frame.pad_pose);
-        glUniform2fv(lotus_loc, 3, frame.lotus);
-        glUniform4fv(joint_loc, KOI_FISH * (KOI_BONES + 1), frame.joints);
-        glUniform4fv(traits_loc, KOI_FISH, frame.traits);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, frame.water_stride);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, frame.water_x, frame.water_height, GL_RED,
-                        GL_FLOAT, frame.water_pixels);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        glUniform4fv(dragon_loc, 1, frame.dragon);
-        glUniform1i(visitors_loc, frame.visitors);
-        glBindFramebuffer(GL_FRAMEBUFFER, target);
-        glViewport(0, 0, cells_w, cells_h);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-
-        glUseProgram(draw);
-        glBindFramebuffer(GL_FRAMEBUFFER, out_fbo);
-        const int fw = fbo_size.width(), fh = fbo_size.height();
-        if (square_only) {
-            glViewport(0, 0, fw, fh);
-            glClearColor((float)background.redF(), (float)background.greenF(),
-                         (float)background.blueF(), 1.f);
-            glClear(GL_COLOR_BUFFER_BIT);
-            const float scale_x = (float)fw / (float)screen_rect.width();
-            const float scale_y = (float)fh / (float)screen_rect.height();
-            int sqw = qRound(side_log * scale_x), sqh = qRound(side_log * scale_y);
-            if (sqw < 1)
-                sqw = 1;
-            if (sqh < 1)
-                sqh = 1;
-            const int x0 = (fw - sqw) / 2, y0 = (fh - sqh) / 2;
-            glViewport(x0, y0, sqw, sqh);
-            float cell_pitch = (float)side_log / grid;
-            glUniform3f(canvas_loc, (float)(y0 + sqh), (float)x0, 0.f);
-            glUniform2f(origin_loc, 0.f, 0.f);
-            glUniform2f(pitch_loc, (float)sqw * cell_pitch / (float)side_log,
-                        (float)sqh * cell_pitch / (float)side_log);
-        } else {
-            glViewport(0, 0, fw, fh);
-            float cell_pitch = (float)layout.h / grid;
-            glUniform3f(canvas_loc, (float)fh, 0.f, 0.f);
-            glUniform2f(origin_loc, (float)(screen_rect.x() - layout.x) / cell_pitch,
-                        (float)(screen_rect.y() - layout.y) / cell_pitch);
-            glUniform2f(pitch_loc, (float)fw * cell_pitch / (float)screen_rect.width(),
-                        (float)fh * cell_pitch / (float)screen_rect.height());
-        }
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-    }
-    GLuint out_fbo = 0;
-};
+    *warmth = cached_warmth;
+    *night = cached_night;
+}
 
 class KoiRenderer : public QQuickFramebufferObject::Renderer {
 public:
     KoiRenderer() = default;
-    ~KoiRenderer() override { delete m_gpu; }
+    ~KoiRenderer() override {
+        if (m_render && m_fn && QOpenGLContext::currentContext()) {
+            GLF = m_fn;
+            koi_render_destroy(m_render);
+        }
+    }
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override {
         QOpenGLFramebufferObjectFormat format;
         format.setAttachment(QOpenGLFramebufferObject::NoAttachment);
@@ -417,30 +288,84 @@ public:
             update();
             return;
         }
-        if (!m_gpu) {
-            m_gpu = new KoiGpu;
-            m_gpu->fn = QOpenGLVersionFunctionsFactory::get<QOpenGLFunctions_3_3_Core>(ctx);
-            if (!m_gpu->fn) {
+        if (!m_fn) {
+            m_fn = QOpenGLVersionFunctionsFactory::get<QOpenGLFunctions_3_3_Core>(ctx);
+            if (!m_fn) {
                 qWarning("koi: OpenGL 3.3 core functions unavailable");
                 return;
             }
-            m_gpu->fn->initializeOpenGLFunctions();
-            GLF = m_gpu->fn;
-            m_gpu->init(m_seed);
+            m_fn->initializeOpenGLFunctions();
         }
-        GLF = m_gpu->fn;
-        m_gpu->out_fbo = framebufferObject()->handle();
-        KoiFrame frame;
+        GLF = m_fn;
+        init_gl_table();
+        if (!m_render) {
+            m_render = koi_render_create(&g_gl_table, (int)m_seed);
+            if (!m_render || koi_render_error(m_render)[0]) {
+                qWarning("koi: renderer initialization failed: %s",
+                         m_render ? koi_render_error(m_render) : "out of memory");
+                return;
+            }
+        }
+        const int fw = framebufferObject()->size().width();
+        const int fh = framebufferObject()->size().height();
+        const int side_log =
+            m_square_only ? qMin(m_square_size, qMin(m_screen_rect.width(), m_screen_rect.height()))
+                          : 0;
+        const int sim_w = m_square_only ? side_log : m_layout.w;
+        const int sim_h = m_square_only ? side_log : m_layout.h;
+        const float sim_aspect = m_square_only ? 1.f : m_layout.aspect;
+        if (!koi_render_configure(m_render, sim_w, sim_h, m_max_grid, sim_aspect)) {
+            qWarning("koi: configure failed: %s", koi_render_error(m_render));
+            return;
+        }
+        float warmth = 0, night = 0;
         {
             QMutexLocker lock(&g_lock);
-            frame = koi_core_frame();
-            m_gpu->render(m_layout, m_screen_rect, framebufferObject()->size(), frame,
-                          m_max_grid, m_square_only, m_square_size, m_square_background);
+            scene_lighting(&warmth, &night);
+            KoiFrame frame = koi_core_frame();
+            koi_render_simulation(m_render, &frame, warmth, night);
         }
+        KoiPresent present = {};
+        present.fbo = framebufferObject()->handle();
+        present.fw = fw;
+        present.fh = fh;
+        if (m_square_only) {
+            const float scale_x = (float)fw / (float)m_screen_rect.width();
+            const float scale_y = (float)fh / (float)m_screen_rect.height();
+            int sqw = qRound(side_log * scale_x), sqh = qRound(side_log * scale_y);
+            if (sqw < 1)
+                sqw = 1;
+            if (sqh < 1)
+                sqh = 1;
+            present.vx = (fw - sqw) / 2;
+            present.vy = (fh - sqh) / 2;
+            present.vw = sqw;
+            present.vh = sqh;
+            present.logical_w = (float)side_log;
+            present.logical_h = (float)side_log;
+            present.offset_x = 0.f;
+            present.offset_y = 0.f;
+            present.clear = true;
+            present.clear_r = (float)m_square_background.redF();
+            present.clear_g = (float)m_square_background.greenF();
+            present.clear_b = (float)m_square_background.blueF();
+            present.clear_a = 1.f;
+        } else {
+            present.vx = 0;
+            present.vy = 0;
+            present.vw = fw;
+            present.vh = fh;
+            present.logical_w = (float)m_screen_rect.width();
+            present.logical_h = (float)m_screen_rect.height();
+            present.offset_x = (float)(m_screen_rect.x() - m_layout.x);
+            present.offset_y = (float)(m_screen_rect.y() - m_layout.y);
+        }
+        koi_render_present(m_render, &present);
     }
 
 private:
-    KoiGpu *m_gpu = nullptr;
+    QOpenGLFunctions_3_3_Core *m_fn = nullptr;
+    KoiRender *m_render = nullptr;
     Layout m_layout;
     QRect m_screen_rect;
     int m_max_grid = 128;

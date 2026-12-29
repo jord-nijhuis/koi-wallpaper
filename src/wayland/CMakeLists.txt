@@ -1,10 +1,10 @@
 find_package(PkgConfig REQUIRED)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+find_package(OpenGL REQUIRED)
 
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WAYLAND_EGL REQUIRED IMPORTED_TARGET wayland-egl)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
-pkg_check_modules(GLESV2 REQUIRED IMPORTED_TARGET glesv2)
 pkg_check_modules(PNG REQUIRED IMPORTED_TARGET libpng)
 pkg_check_modules(DBUS IMPORTED_TARGET dbus-1)
 pkg_check_modules(X11 IMPORTED_TARGET x11)
@@ -71,7 +71,7 @@ set(PROTOCOL_SOURCES
     "${GEN_DIR}/xdg-output.c"
     "${GEN_DIR}/xdg.c")
 
-add_executable(koi main.c ${PROTOCOL_SOURCES})
+add_executable(koi main.c options.c common.c lighting.c cursor.c renderer.c desktop.c ${PROTOCOL_SOURCES})
 add_dependencies(koi koi-shaders)
 target_include_directories(koi PRIVATE "${GEN_DIR}")
 target_compile_definitions(koi PRIVATE
@@ -82,7 +82,8 @@ target_link_libraries(koi PRIVATE
     PkgConfig::WAYLAND_CLIENT
     PkgConfig::WAYLAND_EGL
     PkgConfig::EGL
-    PkgConfig::GLESV2
+    OpenGL::GL
+    ${CMAKE_DL_LIBS}
     PkgConfig::PNG)
 if(DBUS_FOUND)
     target_link_libraries(koi PRIVATE PkgConfig::DBUS)
