@@ -27,6 +27,14 @@ static void check_frame(const KoiFrame *f) {
         assert(isfinite(f->pads[i]) && isfinite(f->pad_pose[i]));
     for (int i = 0; i < 3 * 2; i++)
         assert(isfinite(f->lotus[i]));
+    assert(f->food_count >= 0 && f->food_count <= KOI_FOOD);
+    assert(f->food);
+    for (int i = 0; i < f->food_count * 4; i++)
+        assert(isfinite(f->food[i]));
+    for (int i = 0; i < f->food_count; i++) {
+        assert(f->food[i * 4 + 2] > 0.f);
+        assert(f->food[i * 4 + 3] >= 0.f && f->food[i * 4 + 3] <= 1.f);
+    }
 }
 
 int main(void) {
@@ -98,6 +106,84 @@ int main(void) {
     }
     assert(koi_core_cursor_ripples() >= resting + 3);
     koi_core_cursor_set(0.f, 0.f, 0);
+
+    // Clicking water drops a pinch of food, ripples the surface and draws
+    // the school in even while the cursor rests at the same spot.
+    koi_core_set_aspect(1.f);
+    koi_core_set_margin(0.f, 0.f);
+    koi_core_init(1);
+    const float fx = .68f, fy = .68f;
+    assert(koi_core_frame().food_count == 0);
+    assert(koi_core_feed(4.f, 4.f) == 0);
+    assert(koi_core_frame().food_count == 0);
+    assert(koi_core_feed(fx, fy) == 6);
+    KoiFrame fed = koi_core_frame();
+    check_frame(&fed);
+    assert(fed.food_count == 6);
+    float entry_wave = 0.f;
+    for (int y = 0; y < fed.water_height; y++)
+        for (int x = 0; x < fed.water_x; x++)
+            entry_wave = fmaxf(entry_wave, fabsf(fed.water_pixels[y * fed.water_stride + x]));
+    assert(entry_wave > 0.f);
+    float start_distance = 0.f;
+    for (int i = 0; i < KOI_FISH; i++) {
+        float x = fed.joints[i * (KOI_BONES + 1) * 4];
+        float y = fed.joints[i * (KOI_BONES + 1) * 4 + 1];
+        start_distance += hypotf(x - fx, y - fy);
+    }
+    start_distance /= KOI_FISH;
+    for (int i = 0; i < fed.food_count; i++) {
+        assert(fed.food[i * 4] > .115f && fed.food[i * 4] < .885f);
+        assert(fed.food[i * 4 + 1] > .115f && fed.food[i * 4 + 1] < .885f);
+    }
+    koi_core_cursor_set(fx, fy, 1);
+    for (int i = 0; i < 2 * 120; i++)
+        koi_core_advance(1.0 / 120.0);
+    KoiFrame approaching = koi_core_frame();
+    check_frame(&approaching);
+    assert(approaching.food_count > 0);
+    float approach_distance = 0.f;
+    for (int i = 0; i < KOI_FISH; i++) {
+        float x = approaching.joints[i * (KOI_BONES + 1) * 4];
+        float y = approaching.joints[i * (KOI_BONES + 1) * 4 + 1];
+        approach_distance += hypotf(x - fx, y - fy);
+    }
+    approach_distance /= KOI_FISH;
+    assert(approach_distance < start_distance - .02f);
+    for (int i = 0; i < 4 * 120; i++) {
+        koi_core_advance(1.0 / 120.0);
+        if (i % 120 == 0) {
+            KoiFrame step = koi_core_frame();
+            check_frame(&step);
+        }
+    }
+    KoiFrame fed_done = koi_core_frame();
+    check_frame(&fed_done);
+    assert(fed_done.food_count == 0);
+    koi_core_cursor_set(0.f, 0.f, 0);
+
+    // Scatter near an edge stays reachable, extra clicks are capped and all
+    // food eventually clears.
+    koi_core_set_aspect(1.6f);
+    koi_core_init(5);
+    float xmin = .5f - .5f * 1.6f;
+    assert(koi_core_feed(xmin + .01f, .99f) == 6);
+    KoiFrame edge = koi_core_frame();
+    check_frame(&edge);
+    for (int i = 0; i < edge.food_count; i++) {
+        assert(edge.food[i * 4] >= xmin + .115f - 1e-5f);
+        assert(edge.food[i * 4 + 1] <= .885f + 1e-5f);
+    }
+    for (int i = 0; i < 6; i++)
+        assert(koi_core_feed(.5f, .5f) == 6);
+    KoiFrame full = koi_core_frame();
+    check_frame(&full);
+    assert(full.food_count == KOI_FOOD);
+    for (int i = 0; i < 12 * 120; i++)
+        koi_core_advance(1.0 / 120.0);
+    KoiFrame cleared = koi_core_frame();
+    check_frame(&cleared);
+    assert(cleared.food_count == 0);
 
     // Aspect changes resize the water lattice.
     KoiFrame narrow = koi_core_frame();
@@ -174,6 +260,6 @@ int main(void) {
     koi_core_palette(0.f, 6.5f, 17.5f, &warmth, &night);
     assert(warmth >= 0.f && warmth <= 1.f && night >= 0.f && night <= 1.f);
 
-    puts("Core API, cursor, aspect, plant motion, palette and determinism checks passed.");
+    puts("Core API, cursor, feeding, aspect, plant motion, palette and determinism checks passed.");
     return 0;
 }

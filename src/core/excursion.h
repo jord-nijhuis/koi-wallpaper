@@ -29,6 +29,7 @@ static void reset_events(void) {
     plan_flight(1.2f);
     flight(0);
     pointer = (Pointer){0};
+    food_count = 0;
 }
 // Trace the cursor in pond coordinates, leaving ripples as it moves and a
 // faint pulse now and then while it rests on the water.
@@ -66,6 +67,66 @@ static void ripple(Point p, float strength) {
     last_strength = strength;
     pulse_count++;
     next_flick = between(3.1f, 5.8f);
+}
+// A click drops several flakes just inside the nearest reachable water. The
+// scatter pattern is deliberately small so it reads as one pinch of food.
+static bool in_water(Point p) {
+    float xmin = .5f - .5f * aspect, xmax = .5f + .5f * aspect;
+    return p.x >= xmin && p.x <= xmax && p.y >= 0.f && p.y <= 1.f;
+}
+static void remove_food(int index) {
+    food[index] = food[--food_count];
+}
+static int feed(Point at) {
+    if (!in_water(at))
+        return 0;
+    ripple(at, .92f);
+    float edge = .115f;
+    float xmin = .5f - .5f * aspect + edge, xmax = .5f + .5f * aspect - edge;
+    float ymin = edge, ymax = 1.f - edge;
+    if (xmin > xmax)
+        xmin = xmax = .5f;
+    if (ymin > ymax)
+        ymin = ymax = .5f;
+    int pieces = FOOD_PER_FEED;
+    while (food_count + pieces > FOOD_MAX) {
+        int oldest = 0;
+        for (int i = 1; i < food_count; i++)
+            if (food[i].age > food[oldest].age)
+                oldest = i;
+        remove_food(oldest);
+    }
+    for (int i = 0; i < pieces; i++) {
+        float angle = i * 2.39996f + between(-.32f, .32f);
+        float radius = .011f + .027f * sqrtf((i + .5f) / pieces);
+        Point p = add(at, mul(polar(angle), radius));
+        p.x = fminf(xmax, fmaxf(xmin, p.x));
+        p.y = fminf(ymax, fmaxf(ymin, p.y));
+        food[food_count++] = (Food){.pos = p, .radius = between(.0050f, .0075f)};
+    }
+    return pieces;
+}
+static void food_step(float dt) {
+    for (int i = 0; i < food_count;) {
+        food[i].age += dt;
+        if (food[i].age >= FOOD_LIFE)
+            remove_food(i);
+        else
+            i++;
+    }
+    for (int i = 0; i < FISH; i++) {
+        if (trips[i].active)
+            continue;
+        for (int j = 0; j < food_count; j++) {
+            if (norm(sub(school[i].head, food[j].pos)) > .06f)
+                continue;
+            Point at = food[j].pos;
+            remove_food(j);
+            ripple(at, .22f);
+            school[i].effort = fmaxf(school[i].effort, .62f);
+            break;
+        }
+    }
 }
 static Point tail(int i) {
     return (Point){joints[i][BONES][0], joints[i][BONES][1]};
@@ -179,8 +240,8 @@ static void schedule(float dt) {
     next_flick -= dt;
     float room = fmaxf(margin.x, margin.y);
     for (int i = 0; i < FISH; i++)
-        if (!trips[i].active && room > .31f && room >= school[i].length + .097f &&
-            (trips[i].wait -= dt) <= 0)
+        if (!food_count && !trips[i].active && room > .31f &&
+            room >= school[i].length + .097f && (trips[i].wait -= dt) <= 0)
             begin_trip(i);
 }
 static void wake(void) {

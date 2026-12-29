@@ -13,6 +13,8 @@ uniform vec2 lighting;
 const int fishCount=5;
 uniform vec4 spine[fishCount*15], traits[fishCount], dragon;
 uniform int visitors;
+uniform int foodCount;
+uniform vec4 flakes[24];
 bool traveling(int id){return (visitors & (1<<id))!=0;}
 uniform vec2 origin;
 uniform float aspect;
@@ -120,6 +122,32 @@ vec3 bodyFrame(int base,vec2 p,float len) {
     return vec3(u,sign(side)*sqrt(best),atan(tangent.y,tangent.x));
 }
 
+// Food belongs to the same mosaic as the koi: each piece occupies grid cells
+// and is drawn beneath the surface, refracted with the fish. As a flake ages
+// it sinks, shrinking slightly and taking on the water's cooler colour.
+void food(vec2 p) {
+    float cell=px;
+    for(int i=0;i<24;i++) {
+        if(i>=foodCount) break;
+        vec4 flake=flakes[i];
+        float progress=flake.w;
+        float alpha=sat((progress+.006)/.012)*(1.-smoothstep(.85,1.,progress));
+        if(alpha<.002) continue;
+        // Lock the centre to a grid cell so the piece stays part of the mosaic.
+        vec2 center=(floor(flake.xy*resolution)+.5)*cell;
+        float sink=smoothstep(.08,.9,progress);
+        float radius=flake.z*(1.-.26*sink)/cell;
+        float dist=length(p-center)/cell;
+        float mask=1.-smoothstep(max(.15,radius-.28),radius+.12,dist);
+        if(mask<.01) continue;
+        float angle=flake.x*137.+flake.y*91.+progress*2.2;
+        float shade=sat(.46+.54*(1.-dist/max(.2,radius)));
+        vec3 pellet=mix(vec3(.55,.22,.055),vec3(1.,.56,.2),shade);
+        pellet*=.78+.22*light;
+        pellet=mix(pellet,pellet*vec3(.48,.67,.72),.45*sink);
+        put(pellet,stroke(.87,.73,angle,.42),alpha*mask);
+    }
+}
 void fish(vec2 p,int id) {
     vec4 f=traits[id];
     int base=15*id;
@@ -337,6 +365,7 @@ void main() {
     vec2 halfSize=vec2(.5*aspect,.5);
     vec2 bankDistance=halfSize-abs(p-.5);
     vec2 refracted=p+.012*disturbance*smoothstep(0.,.04,min(bankDistance.x,bankDistance.y));
+    food(refracted);
     for(int i=fishCount-1;i>=0;i--)fish(refracted,i);
     // Sparkles cross the fish but stop at the floating plants.
     put(mix(vec3(1.),vec3(1.,.87,.59),warm),stroke(.85,.79,0.,0.),sparkle*.91);

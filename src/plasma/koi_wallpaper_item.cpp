@@ -23,6 +23,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <QQuickWindow>
+#include <QVariant>
 #include <QWindow>
 #include <cmath>
 #include <cstring>
@@ -479,8 +480,10 @@ void KoiWallpaperItem::setCursorEnabled(bool v) {
     if (v == m_cursorEnabled)
         return;
     m_cursorEnabled = v;
-    if (!v)
+    if (!v) {
+        cancelClick();
         cursorLeave();
+    }
     emit cursorEnabledChanged();
 }
 void KoiWallpaperItem::setSquareOnly(bool v) {
@@ -545,24 +548,113 @@ void KoiWallpaperItem::geometryChange(const QRectF &newGeometry, const QRectF &o
 void KoiWallpaperItem::refresh() {
     update();
 }
+void KoiWallpaperItem::cancelClick() {
+    m_clickPending = false;
+    m_clickChecked = false;
+    m_clickAllowed = false;
+    m_clickReleased = false;
+    m_clickSerial++;
+}
+bool KoiWallpaperItem::backgroundPress() const {
+    if (!m_window)
+        return false;
+    QQuickItem *grabber = m_window->mouseGrabberItem();
+    if (!grabber)
+        return true;
+    for (QQuickItem *item = grabber; item; item = item->parentItem())
+        if (item == this)
+            return true;
+    // Plasma's desktop icon view exposes the item under the press here.
+    // Anything other than empty background means the click belongs to an icon.
+    const QVariant hovered = grabber->property("hoveredItem");
+    if (hovered.isValid())
+        return hovered.value<QQuickItem *>() == nullptr;
+    // A full-window grabber is the containment's background/focus handler.
+    // Icons and widgets grab through smaller delegates and stay excluded.
+    const QRectF bounds =
+        grabber->mapRectToScene(QRectF(0, 0, grabber->width(), grabber->height()));
+    return bounds.width() >= m_window->width() - .5 && bounds.height() >= m_window->height() - .5;
+}
 bool KoiWallpaperItem::eventFilter(QObject *watched, QEvent *event) {
     if (watched != m_window)
         return QQuickFramebufferObject::eventFilter(watched, event);
     switch (event->type()) {
-    case QEvent::HoverMove:
-    case QEvent::MouseMove: {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick: {
+        cancelClick();
         if (!m_cursorEnabled)
             break;
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() != Qt::LeftButton || mouse->modifiers() != Qt::NoModifier)
+            break;
+        m_clickPending = true;
+        m_clickChecked = false;
+        m_clickAllowed = false;
+        m_clickReleased = false;
+        m_pressPos = mouse->position();
+        m_clickClock.start();
+        const int serial = m_clickSerial;
+        // Inspect the grab after Qt has delivered the press to the desktop
+        // items. The press itself is never consumed by this observer. A very
+        // fast release may already have arrived by the time this runs.
+        QTimer::singleShot(0, this, [this, serial] {
+            if (!m_clickPending || serial != m_clickSerial)
+                return;
+            m_clickChecked = true;
+            m_clickAllowed = backgroundPress();
+            if (m_clickReleased) {
+                const bool allowed = m_clickAllowed && m_cursorEnabled;
+                const QPointF release = m_releasePos;
+                const qreal travel = m_releaseTravel;
+                const qint64 elapsed = m_releaseElapsed;
+                cancelClick();
+                if (allowed && travel <= 7 && elapsed <= 500)
+                    feedAt(release.x(), release.y());
+            }
+        });
+        break;
+    }
+    case QEvent::MouseButtonRelease: {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() != Qt::LeftButton || !m_clickPending || m_clickReleased)
+            break;
+        m_releasePos = mouse->position();
+        const QPointF delta = m_releasePos - m_pressPos;
+        m_releaseTravel = std::abs(delta.x()) + std::abs(delta.y());
+        m_releaseElapsed = m_clickClock.elapsed();
+        m_clickReleased = true;
+        if (!m_clickChecked)
+            break;
+        const bool allowed = m_clickAllowed && m_cursorEnabled;
+        const QPointF release = m_releasePos;
+        const qreal travel = m_releaseTravel;
+        const qint64 elapsed = m_releaseElapsed;
+        cancelClick();
+        if (allowed && travel <= 7 && elapsed <= 500)
+            feedAt(release.x(), release.y());
+        break;
+    }
+    case QEvent::HoverMove:
+    case QEvent::MouseMove: {
         QPointF pos;
         if (event->type() == QEvent::HoverMove)
             pos = static_cast<QHoverEvent *>(event)->position();
         else
             pos = static_cast<QMouseEvent *>(event)->position();
-        cursorMove(pos.x(), pos.y());
+        if (event->type() == QEvent::MouseMove && m_clickPending && !m_clickReleased &&
+            (static_cast<QMouseEvent *>(event)->buttons() & Qt::LeftButton)) {
+            const QPointF delta = pos - m_pressPos;
+            if (std::abs(delta.x()) + std::abs(delta.y()) > 7)
+                cancelClick();
+        }
+        if (m_cursorEnabled)
+            cursorMove(pos.x(), pos.y());
         break;
     }
     case QEvent::HoverLeave:
     case QEvent::Leave:
+        if (!m_clickReleased)
+            cancelClick();
         cursorLeave();
         break;
     default:
@@ -570,27 +662,39 @@ bool KoiWallpaperItem::eventFilter(QObject *watched, QEvent *event) {
     }
     return QQuickFramebufferObject::eventFilter(watched, event);
 }
+bool KoiWallpaperItem::pondPoint(qreal x, qreal y, float *px, float *py) const {
+    const QPointF global = m_screenRect.topLeft() + QPointF(x, y);
+    if (m_squareOnly) {
+        const int side = qMin(m_squareSize, qMin(m_screenRect.width(), m_screenRect.height()));
+        const float left = m_screenRect.x() + (m_screenRect.width() - side) * .5f;
+        const float top = m_screenRect.y() + (m_screenRect.height() - side) * .5f;
+        *px = (float)(global.x() - left) / side;
+        *py = (float)(global.y() - top) / side;
+        return *px >= 0.f && *px <= 1.f && *py >= 0.f && *py <= 1.f;
+    }
+    const float xmin = .5f - .5f * g_layout.aspect, xmax = .5f + .5f * g_layout.aspect;
+    *px = xmin + (float)(global.x() - g_layout.x) / (float)g_layout.h;
+    *py = (float)(global.y() - g_layout.y) / (float)g_layout.h;
+    return *px >= xmin && *px <= xmax && *py >= 0.f && *py <= 1.f;
+}
+void KoiWallpaperItem::feedAt(qreal x, qreal y) {
+    if (!m_cursorEnabled)
+        return;
+    refreshScreen();
+    QMutexLocker lock(&g_lock);
+    if (!g_engine_started)
+        return;
+    float px, py;
+    if (pondPoint(x, y, &px, &py))
+        koi_core_feed(px, py);
+}
 void KoiWallpaperItem::cursorMove(qreal x, qreal y) {
     if (!m_cursorEnabled)
         return;
     refreshScreen();
     QMutexLocker lock(&g_lock);
-    QPointF global = m_screenRect.topLeft() + QPointF(x, y);
     float px, py;
-    bool inside;
-    if (m_squareOnly) {
-        const int side = qMin(m_squareSize, qMin(m_screenRect.width(), m_screenRect.height()));
-        const float left = m_screenRect.x() + (m_screenRect.width() - side) * .5f;
-        const float top = m_screenRect.y() + (m_screenRect.height() - side) * .5f;
-        px = (float)(global.x() - left) / side;
-        py = (float)(global.y() - top) / side;
-        inside = px >= 0.f && px <= 1.f && py >= 0.f && py <= 1.f;
-    } else {
-        float xmin = .5f - .5f * g_layout.aspect, xmax = .5f + .5f * g_layout.aspect;
-        px = xmin + (float)(global.x() - g_layout.x) / (float)g_layout.h;
-        py = (float)(global.y() - g_layout.y) / (float)g_layout.h;
-        inside = px >= xmin && px <= xmax && py >= 0.f && py <= 1.f;
-    }
+    const bool inside = pondPoint(x, y, &px, &py);
     g_cursor_source = this;
     koi_core_cursor_set(px, py, inside);
 }

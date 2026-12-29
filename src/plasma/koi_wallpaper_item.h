@@ -1,5 +1,7 @@
 #pragma once
 #include <QColor>
+#include <QElapsedTimer>
+#include <QPointF>
 #include <QPointer>
 #include <QQuickFramebufferObject>
 #include <QRect>
@@ -53,10 +55,23 @@ protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 
 private:
+    bool pondPoint(qreal x, qreal y, float *px, float *py) const;
+    void feedAt(qreal x, qreal y);
+    void cancelClick();
+    bool backgroundPress() const;
     int m_grid = 128;
     int m_fps = 30;
     uint m_seed = 0;
     bool m_cursorEnabled = true;
+    bool m_clickPending = false;
+    bool m_clickChecked = false;
+    bool m_clickAllowed = false;
+    bool m_clickReleased = false;
+    int m_clickSerial = 0;
+    QPointF m_pressPos, m_releasePos;
+    qreal m_releaseTravel = 0;
+    qint64 m_releaseElapsed = 0;
+    QElapsedTimer m_clickClock;
     bool m_squareOnly = false;
     int m_squareSize = 480;
     QColor m_squareBackground = Qt::black;

@@ -53,7 +53,9 @@ struct KoiRender {
     KoiGLint t_loc, lighting_loc, joint_loc, traits_loc, dragon_loc, visitors_loc, aspect_loc;
     KoiGLint square_sim_loc, pads_loc, lotus_loc, canvas_loc, origin_loc, pitch_loc;
     KoiGLint square_draw_loc, pond_rect_loc, background_loc;
-    int cells_w, cells_h, grid, water_w, last_pond_size;
+    KoiGLint food_count_loc, food_loc;
+    int cells_w, cells_h, grid, water_w, last_pond_size, food_count;
+    float food_frame[KOI_FOOD * 4];
     float cell_pitch, last_aspect, origin_x, origin_y;
     bool last_square;
     char error[4096];
@@ -139,6 +141,8 @@ KoiRender *koi_render_create(const KoiGL *gl, int seed) {
     r->square_sim_loc = r->gl.glGetUniformLocation(r->sim, "squareMode");
     r->pads_loc = r->gl.glGetUniformLocation(r->sim, "pads[0]");
     r->lotus_loc = r->gl.glGetUniformLocation(r->sim, "lotusPos[0]");
+    r->food_count_loc = r->gl.glGetUniformLocation(r->sim, "foodCount");
+    r->food_loc = r->gl.glGetUniformLocation(r->sim, "flakes[0]");
     r->gl.glUseProgram(r->draw);
     r->gl.glUniform1i(r->gl.glGetUniformLocation(r->draw, "colors"), 2);
     r->gl.glUniform1i(r->gl.glGetUniformLocation(r->draw, "marks"), 3);
@@ -257,6 +261,13 @@ void koi_render_grid(const KoiRender *r, int *cells_w, int *cells_h) {
 void koi_render_simulation(KoiRender *r, const KoiFrame *frame, float warmth, float night) {
     if (!r || r->error[0])
         return;
+    r->food_count = frame->food_count;
+    if (r->food_count < 0)
+        r->food_count = 0;
+    if (r->food_count > KOI_FOOD)
+        r->food_count = KOI_FOOD;
+    if (r->food_count && frame->food)
+        memcpy(r->food_frame, frame->food, r->food_count * 4 * sizeof(float));
     ensure_water(r, frame->water_x);
     r->gl.glDisable(GL_DEPTH_TEST);
     r->gl.glDisable(GL_BLEND);
@@ -283,6 +294,8 @@ void koi_render_simulation(KoiRender *r, const KoiFrame *frame, float warmth, fl
     r->gl.glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     r->gl.glUniform4fv(r->dragon_loc, 1, frame->dragon);
     r->gl.glUniform1i(r->visitors_loc, frame->visitors);
+    r->gl.glUniform1i(r->food_count_loc, r->food_count);
+    r->gl.glUniform4fv(r->food_loc, KOI_FOOD, r->food_frame);
     r->gl.glBindFramebuffer(GL_FRAMEBUFFER, r->target);
     r->gl.glViewport(0, 0, r->cells_w, r->cells_h);
     r->gl.glDrawArrays(GL_TRIANGLES, 0, 3);

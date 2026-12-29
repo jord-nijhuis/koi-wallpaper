@@ -51,6 +51,56 @@ static void check_cursor(void) {
     assert(d_active < d_base);
     pointer.active = 0;
 }
+// Food stays inside the pond, pauses new excursions and eventually clears on
+// every layout, including while fish are crossing the bank.
+static void check_feeding(void) {
+    Point layouts[] = {{2.16667f, 1}, {.68f, .1667f}, {.12f, .54f}, {0, 0}};
+    for (int run = 0; run < 4; run++) {
+        margin = layouts[run];
+        aspect = 1.f;
+        seed = 30 + run;
+        spawn();
+        advance(8.0 + run);
+        unsigned before = pulse_count;
+        assert(feed((Point){.72f, .18f}) == 6);
+        assert(pulse_count == before + 1 && last_strength > .8f);
+        assert(food_count == 6);
+        for (int n = 0; n < 12 * 120; n++) {
+            advance(1. / 120.);
+            for (int i = 0; i < FISH; i++) {
+                Point p = school[i].head;
+                assert(p.x >= -margin.x - .001f && p.x <= 1 + margin.x + .001f);
+                assert(p.y >= -margin.y - .001f && p.y <= 1 + margin.y + .001f);
+                assert(isfinite(p.x) && isfinite(p.y) && school[i].speed > 0 &&
+                       school[i].speed < 2.5f);
+            }
+        }
+        assert(food_count == 0);
+        // With no food left, regular bank excursions can resume.
+        bool departed = false;
+        for (int n = 0; n < 90 * 120; n++) {
+            advance(1. / 120.);
+            for (int i = 0; i < FISH; i++)
+                departed |= trips[i].active || !inside(school[i].head);
+        }
+        if (margin.x > .5f)
+            assert(departed);
+    }
+    margin = (Point){0, 0};
+    aspect = 1.f;
+    seed = 1;
+    spawn();
+    advance(1.0);
+    pointer.active = 1;
+    pointer.pos = pointer.target = (Point){.5f, .5f};
+    feed(pointer.pos);
+    for (int n = 0; n < 2 * 120; n++)
+        advance(1. / 120.);
+    assert(food_count > 0);
+    for (int i = 0; i < FISH; i++)
+        assert(norm(sub(school[i].head, pointer.pos)) < .55f);
+    pointer.active = 0;
+}
 static void check_reflection(void) {
     // A pulse near the top-left corner must reach it, then pass back
     // through its origin before any echo from the far banks can arrive.
@@ -242,6 +292,8 @@ int main(void) {
     advance(20.);
     for (int i = 0; i < FISH; i++)
         assert(norm(sub(sample[i].head, school[i].head)) > .001f);
+    check_feeding();
     check_cursor();
-    puts("Motion, ripple timing, rapid returns, dragonfly, cursor and reproducibility checks passed.");
+    puts("Motion, ripple timing, rapid returns, dragonfly, feeding, cursor and reproducibility checks "
+         "passed.");
 }

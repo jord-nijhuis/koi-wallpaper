@@ -35,8 +35,8 @@ Kirigami.FormLayout {
     }
     QQC2.CheckBox {
         id: cursorCheck
-        text: "Cursor interaction"
-        Kirigami.FormData.label: "Cursor:"
+        text: "Mouse interaction"
+        Kirigami.FormData.label: "Mouse:"
     }
     QQC2.CheckBox {
         id: squareOnlyCheck

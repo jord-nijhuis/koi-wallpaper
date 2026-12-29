@@ -18,7 +18,7 @@
       <default>0</default>
     </entry>
     <entry name="Cursor" type="Bool">
-      <label>Cursor ripples and curious fish</label>
+      <label>Mouse ripples, curious fish and click-to-feed</label>
       <default>true</default>
     </entry>
     <entry name="SquareOnly" type="Bool">

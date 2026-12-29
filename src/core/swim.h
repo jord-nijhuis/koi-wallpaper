@@ -40,6 +40,16 @@ typedef struct {
     unsigned ripples;
 } Pointer;
 static Pointer pointer;
+// A handful of flakes dropped at a point. Fish steer toward the nearest one
+// and eat it on contact; uneaten flakes fade after a while.
+enum { FOOD_PER_FEED = 6, FOOD_MAX = 24 };
+static const float FOOD_LIFE = 10.f;
+typedef struct {
+    Point pos;
+    float age, radius;
+} Food;
+static Food food[FOOD_MAX];
+static int food_count;
 // vec4 per joint = position, heading from head to tail
 static float joints[FISH][BONES + 1][4], traits[FISH][4];
 
@@ -74,9 +84,23 @@ static float wrap(float a) {
     return remainderf(a, 6.283185307f);
 }
 
+static int nearest_food(Point p) {
+    int best = -1;
+    float best_distance = 1e9f;
+    for (int i = 0; i < food_count; i++) {
+        float d = norm(sub(food[i].pos, p));
+        if (d < best_distance) {
+            best = i;
+            best_distance = d;
+        }
+    }
+    return best;
+}
 static void steer(Fish *fish, float dt) {
     Point p = fish->head;
     Point forward = polar(fish->heading);
+    int feeding = nearest_food(p);
+    float food_distance = feeding >= 0 ? norm(sub(food[feeding].pos, p)) : 0.f;
     if ((fish->goal_timer -= dt) <= 0 || norm(sub(fish->goal, p)) < .09f) {
         // Pick a new stretch of water, favoring the direction of travel.
         float xmin = .5f - .5f * aspect, xmax = .5f + .5f * aspect;
@@ -102,8 +126,10 @@ static void steer(Fish *fish, float dt) {
         fish->depth_timer = between(1.8f, 6.f);
     }
     fish->drift += (fish->drift_target - fish->drift) * (1 - expf(-1.65f * dt));
-    Point target = sub(fish->goal, p);
-    Point aim = polar(atan2f(target.y, target.x) + fish->drift);
+    // Food replaces the wandering goal and suppresses drift so a fish can
+    // approach a flake directly instead of circling past it.
+    Point target = feeding >= 0 ? sub(food[feeding].pos, p) : sub(fish->goal, p);
+    Point aim = polar(atan2f(target.y, target.x) + (feeding >= 0 ? 0.f : fish->drift));
     // Anticipate the banks, and yield to nearby fish at similar depths.
     Point ahead = add(p, mul(forward, .069f + fish->speed * .68f));
     for (int i = 0; i < FISH; i++) {
@@ -120,8 +146,10 @@ static void steer(Fish *fish, float dt) {
     aim = add(aim, mul(bank, 20));
     // Curious fish turn toward a nearby cursor and quicken their pace, but
     // swerve away just before touching it so they never get stuck on it.
+    // Food takes priority: otherwise the cursor at the feeding spot would
+    // push fish away before they could reach a flake.
     float curious = 0;
-    if (pointer.active > .01f) {
+    if (!food_count && pointer.active > .01f) {
         Point to = sub(pointer.pos, p);
         float d = norm(to);
         if (d > .025f && d < .34f) {
@@ -137,11 +165,13 @@ static void steer(Fish *fish, float dt) {
     float turn = 1.32f * tanhf(error * 1.18f);
     fish->rate += (turn - fish->rate) * (1 - expf(-3.7f * dt));
     fish->heading = wrap(fish->heading + dt * fish->rate);
+    float eager = feeding >= 0 ? .65f + .35f * (1 - fminf(1.f, food_distance / .7f)) : 0.f;
     float speed = fish->cruise / (1 + .31f * fabsf(fish->rate) + 6 * norm(bank));
-    speed *= 1 + .35f * curious;
+    speed *= 1 + .35f * curious + .5f * eager;
     fish->speed += (speed - fish->speed) * (1 - expf(-1.9f * dt));
     fish->head = add(p, mul(polar(fish->heading), fish->speed * dt));
-    fish->depth += (fish->depth_goal - fish->depth) * (1 - expf(-.85f * dt));
+    float depth_goal = feeding >= 0 ? fminf(fish->depth_goal, .06f) : fish->depth_goal;
+    fish->depth += (depth_goal - fish->depth) * (1 - expf(-.85f * dt));
 }
 
 static void pose(int i) {
@@ -223,6 +253,7 @@ static void advance(double dt) {
                 wrap(f->beat + tick * (1.82f + 2.92f * f->effort + fminf(6.f, 6.f * f->speed)));
             pose(i);
         }
+        food_step(tick);
         wake();
         elapsed += tick;
         accumulated -= tick;

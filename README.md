@@ -2,8 +2,9 @@
 <p align="center"><strong>A small, living pond for your desktop.</strong></p>
 
 Five koi swim between lily pads, leaving ripples in shared water. A dragonfly
-visits the pond, and moving the cursor over the exposed water leaves ripples
-and attracts nearby fish. Koi is built around a shared C simulation core with
+visits the pond. Moving the cursor over the exposed water leaves ripples and
+attracts nearby fish, and clicking exposed water drops fish food that brings
+the school over to feed. Koi is built around a shared C simulation core with
 two frontends:
 
 - **Plasma wallpaper plugin** — first-class Plasma 6 wallpaper integration.
@@ -45,7 +46,7 @@ The wallpaper configuration panel exposes:
 - **Simulation grid** — maximum simulation cells along pond height
 - **Frame rate** — target frame rate
 - **Seed** — swim pattern seed (`0` chooses a random seed)
-- **Cursor interaction** — cursor ripples and curious fish
+- **Mouse interaction** — cursor ripples, curious fish, and click-to-feed
 - **Square only** — show a centered square pond on every output
 - **Square size** — side length of the square in logical pixels
 - **Surround color** — background color around the square (default black)
@@ -53,13 +54,17 @@ The wallpaper configuration panel exposes:
 The pond spans all active outputs with one shared simulation. In square-only
 mode each output gets a centered square pond over the configured surround
 color; fish excursions and visiting dragonflies can cross the square edge into
-the surround rather than being clipped to the square. Cursor interaction is
+the surround rather than being clipped to the square. Mouse interaction is
 active only while the pointer is over the exposed desktop or square pond, and
-Show Desktop (`Meta+D`) leaves the pond visible. Lily pads and their lotus blossoms drift slowly across the
-water, leaving and re-entering at the pond edges as new pads drift in, and
-respond subtly to water ripples with damped spring motion; visiting
-dragonflies track their landing pad. Lighting follows KDE's Night Light
-sunrise/sunset configuration when available.
+Show Desktop (`Meta+D`) leaves the pond visible. Click feeding observes bare
+left-clicks on exposed water without consuming them, so normal desktop clicks
+still work; in square-only mode clicks on the surround are ignored. Disabling
+Mouse interaction turns off ripples, curious fish and click feeding together.
+Lily pads and their lotus blossoms drift slowly across the water, leaving and
+re-entering at the pond edges as new pads drift in, and respond subtly to
+water ripples with damped spring motion; visiting dragonflies track their
+landing pad. Lighting follows KDE's Night Light sunrise/sunset configuration
+when available.
 
 ## Standalone Wayland client
 
@@ -72,9 +77,10 @@ Hyprland, and for snapshots:
 ```
 
 It creates click-through bottom-layer Wayland surfaces, one per output, all
-showing viewports into the same pond. On KDE it reads the pointer through a
-read-only KWin script; on other compositors it falls back to the XWayland root
-pointer when available. It supports output hot-plug and recovers stalled frame
+showing viewports into the same pond. Because those surfaces never take
+pointer input, click feeding is only available in the Plasma wallpaper plugin.
+On KDE the standalone client reads the pointer through a read-only KWin script;
+on other compositors it falls back to the XWayland root pointer when available. It supports output hot-plug and recovers stalled frame
 callbacks after suspend/resume.
 
 ### Options
@@ -176,8 +182,9 @@ ctest --test-dir build --output-on-failure
 ```
 
 The CTest suite covers fish/ripple simulation behavior, the public core API
-(cursor state, aspect changes, floating-plant drift and ripple response,
-palette, noise determinism), CLI help, and a snapshot PNG validation run.
+(cursor state, click feeding and food cleanup, aspect changes, floating-plant
+drift and ripple response, palette, noise determinism), CLI help, and a
+snapshot PNG validation run.
 
 To generate the four reference snapshots under `build/`:
 

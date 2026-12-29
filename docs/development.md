@@ -61,6 +61,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
    water pixels and visitor bitmask.
 4. Cursor input enters through `koi_core_cursor_set(px, py, active)` in pond
    coordinates; the core emits ripples and fish curiosity while active.
+   `koi_core_feed(px, py)` drops a pinch of flakes at a water position; fish
+   target and eat them, new excursions pause while food remains, and uneaten
+   flakes fade after ten seconds.
 5. Floating plant clusters (`pad_pose` and `lotus` in the frame snapshot)
    drift slowly across the pond, exit at the edges and are replaced by new
    pads entering from an edge. A damped spring adds ripple-driven motion and
@@ -78,7 +81,9 @@ Both frontends use the same shader files, embedded into C arrays at build time
 and driven by the shared `koi_render` pipeline in `src/core`:
 
 1. `pond.frag` simulates pond pigment and stroke marks into two low-resolution
-   render targets (colors and marks), using fish spines and the water heightmap.
+   render targets (colors and marks), using fish spines, the water heightmap
+   and the food snapshot. Food is drawn beneath the surface on the same grid
+   cells as the fish, cooling and shrinking as it sinks.
 2. `dots.frag` resolves those marks into final output pixels at display
    resolution.
 
@@ -118,7 +123,9 @@ lighting data and (for standalone) PNG readback.
 - Pointer hover events are observed on each output's `QQuickWindow` through an
   event filter, because Plasma's desktop containment sits above the wallpaper
   item. This tracks the pointer only while the desktop window is exposed and
-  clears state on leave.
+  clears state on leave. The same filter watches for short, unmodified left
+  clicks on the background without consuming them, ignores drags, icons and
+  widgets, and maps the click into pond coordinates for `koi_core_feed`.
 - Square-only mode renders a centered square pond on each output over the
   configured surround color. The simulation grid expands around the square
   with margin-based room for excursions; `pond.frag` keeps water and plants
@@ -129,7 +136,8 @@ lighting data and (for standalone) PNG readback.
 - KDE Night Light transitions are read via QtDBus on the GUI thread and cached
   for the render thread's lighting uniform.
 - QML config (`contents/config/main.xml` + `config.qml`) exposes grid, fps,
-  seed and cursor interaction in Plasma's wallpaper settings.
+  seed, and mouse interaction (ripples, curious fish and click feeding) in
+  Plasma's wallpaper settings.
 - Because it is Plasma's own wallpaper, Show Desktop, lock screen, Activities
   and virtual desktops are handled by Plasma/KWin naturally.
 
@@ -150,8 +158,8 @@ Current CTest cases:
   cursor behavior and deterministic replay.
 - `core` — `tests/test_core.c`, tests the public core API: initialization,
   advancement, frame integrity, determinism, noise isolation, cursor pulses,
-  aspect resizing, floating-plant drift/lotus attachment/ripple response and
-  palette output.
+  click feeding and cleanup, aspect resizing, floating-plant
+  drift/lotus attachment/ripple response and palette output.
 - `snapshot` — runs the standalone binary's PNG snapshot mode and verifies the
   PNG signature and file size.
 - `cli_help` — verifies the standalone help output.

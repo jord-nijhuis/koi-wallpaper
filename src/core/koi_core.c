@@ -3,6 +3,8 @@
 #include "swim.h"
 #include <math.h>
 
+_Static_assert(KOI_FOOD == FOOD_MAX, "food capacity must match the public frame");
+
 void koi_core_set_aspect(float a) {
     aspect = a;
     set_aspect(a);
@@ -21,6 +23,9 @@ void koi_core_cursor_set(float px, float py, int active) {
     pointer.target = (Point){px, py};
     pointer.active = active ? 1.f : 0.f;
 }
+int koi_core_feed(float px, float py) {
+    return feed((Point){px, py});
+}
 unsigned koi_core_cursor_ripples(void) {
     return pointer.ripples;
 }
@@ -36,6 +41,13 @@ KoiFrame koi_core_frame(void) {
     for (int i = 0; i < FISH; i++)
         if (trips[i].active)
             visitors |= 1 << i;
+    static float food_pixels[KOI_FOOD * 4];
+    for (int i = 0; i < food_count; i++) {
+        food_pixels[i * 4] = food[i].pos.x;
+        food_pixels[i * 4 + 1] = food[i].pos.y;
+        food_pixels[i * 4 + 2] = food[i].radius;
+        food_pixels[i * 4 + 3] = fminf(1.f, fmaxf(0.f, food[i].age / FOOD_LIFE));
+    }
     return (KoiFrame){
         .aspect = aspect,
         .elapsed = elapsed,
@@ -50,6 +62,8 @@ KoiFrame koi_core_frame(void) {
         .pad_pose = &pad_pose[0][0],
         .lotus = &lotus_pose[0][0],
         .visitors = visitors,
+        .food_count = food_count,
+        .food = food_pixels,
     };
 }
 
