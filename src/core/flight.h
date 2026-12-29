@@ -65,7 +65,7 @@ static Point water_tilt(Point p) {
     int y0 = y > 1 ? y - 1 : y, y1 = y < WATER ? y + 1 : y;
     float dx = water[current][y][x1] - water[current][y][x0];
     float dy = water[current][y1][x] - water[current][y0][x];
-    float len = sqrtf(.0025f + dx * dx + dy * dy);
+    float len = sqrtf(.04f + dx * dx + dy * dy);
     return (Point){dx / len, dy / len};
 }
 static void update_pad_poses(float t, const Point tilt[PADS]) {
@@ -74,7 +74,7 @@ static void update_pad_poses(float t, const Point tilt[PADS]) {
         pad_pose[i][1] = pad_pos[i].y + pad_off[i].y;
         pad_pose[i][2] = pad_radius[i];
         pad_pose[i][3] = pad_slit[i] + .06f * sinf(t * (.45f + .037f * i) + 3.f * i) +
-                         .50f * tilt[i].x + .35f * tilt[i].y;
+                         .16f * tilt[i].x + .11f * tilt[i].y;
     }
     for (int l = 0; l < 3; l++) {
         int p = lotus_pad[l];
@@ -178,7 +178,7 @@ static void pad_step(float dt) {
         Point target = {
             ax * (sinf(t * w1 + phase) + .35f * sinf(t * w2 * 1.31f + phase * .7f)),
             ay * (cosf(t * w2 + phase * .8f) + .35f * cosf(t * w1 * .77f + phase * 1.9f))};
-        const float spring = 4.f, damping = 2.2f, ripple = .32f;
+        const float spring = 4.2f, damping = 2.8f, ripple = .18f;
         float dx = pad_off[i].x, dy = pad_off[i].y;
         float vx = pad_off_vel[i].x, vy = pad_off_vel[i].y;
         vx += (spring * (target.x - dx) - damping * vx + ripple * tilt[i].x) * dt;

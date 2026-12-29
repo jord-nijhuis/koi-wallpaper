@@ -56,7 +56,7 @@ surround color. Cursor interaction is active only while the pointer is over
 the exposed desktop or square pond, and Show Desktop (`Meta+D`) leaves the
 pond visible. Lily pads and their lotus blossoms drift slowly across the
 water, leaving and re-entering at the pond edges as new pads drift in, and
-respond noticeably to water ripples with damped spring motion; visiting
+respond subtly to water ripples with damped spring motion; visiting
 dragonflies track their landing pad. Lighting follows KDE's Night Light
 sunrise/sunset configuration when available.
 

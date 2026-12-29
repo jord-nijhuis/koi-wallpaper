@@ -165,7 +165,7 @@ int main(void) {
     float ripple_delta = 0;
     for (int i = 0; i < 2; i++)
         ripple_delta = fmaxf(ripple_delta, fabsf(stirred.pad_pose[i] - calm_pad[i]));
-    assert(ripple_delta > .003f);
+    assert(ripple_delta > .001f);
     koi_core_cursor_set(0.f, 0.f, 0);
 
     float warmth = 99.f, night = 99.f;
