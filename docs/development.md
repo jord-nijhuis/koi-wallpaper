@@ -4,14 +4,14 @@
 
 ## From a tail stroke to a reflection
 
-1. [Swimming](../src/swim.h) advances in 1/120-second steps. Each fish
+1. [Swimming](../src/core/swim.h) advances in 1/120-second steps. Each fish
    chooses a target, avoids neighbours, changes speed and flexes a spine of
    14 segments. Pond coordinates run from 0 to 1 with the origin at top left.
-2. [Excursions](../src/excursion.h) use independent timers. A fish needs
+2. [Excursions](../src/core/excursion.h) use independent timers. A fish needs
    enough space past the bank to turn. A tail flick inside the pond sends a
    small impulse, while an arriving fish sends a stronger one from the point
    where its nose crosses the edge.
-3. [Water](../src/water.h) propagates those impulses at 60 Hz on an 80 × 80
+3. [Water](../src/core/water.h) propagates those impulses at 60 Hz on an 80 × 80
    grid. Mirrored borders reflect waves back into the pond. Damping lets
    overlapping ripples fade.
 4. [The pond shader](../shaders/pond.frag) uses the slope of that surface to
@@ -21,7 +21,7 @@
    resolution. Increasing the window scale keeps the same composition and
    adds pixels to the strokes.
 
-[Flight](../src/flight.h) supplies the lily pad positions to both the renderer
+[Flight](../src/core/flight.h) supplies the lily pad positions to both the renderer
 and the dragonfly. Its path straightens as it lands, so the body stays aligned
 with the final approach.
 
@@ -29,9 +29,9 @@ with the final approach.
 
 | Goal | Start here |
 | --- | --- |
-| Adjust the times of day or colour transitions | `update_lighting` in [src/koi.c](../src/koi.c) and the light calculations in [pond.frag](../shaders/pond.frag) |
-| Change trip frequency or return speed | `reset_events`, `begin_trip` and `travel` in [src/excursion.h](../src/excursion.h) |
-| Adjust wave decay | `propagate` in [src/water.h](../src/water.h) |
+| Adjust the times of day or colour transitions | `update_lighting` in [src/koi.c](../src/koi.c) or the Plasma plugin, and the light calculations in [pond.frag](../shaders/pond.frag) |
+| Change trip frequency or return speed | `reset_events`, `begin_trip` and `travel` in [src/core/excursion.h](../src/core/excursion.h) |
+| Adjust wave decay | `propagate` in [src/core/water.h](../src/core/water.h) |
 | Trace desktop layout and performance | `open_desktop`, `configure_grid`, `draw_areas` and `present` in [src/koi.c](../src/koi.c) |
 
 Keep the GLSL uniform array sizes in sync with the C constants for fish,
@@ -45,6 +45,8 @@ the compositor withholds callbacks. Use `./koi --stats` to inspect the
 renderer, canvas dimensions, frame rate and client CPU time.
 
 ## Test a change
+
+The build is driven by CMake; the Makefile is a convenience wrapper. `src/core` contains the shared simulation library, while `src/koi.c` and `src/plasma` are the standalone Wayland and Plasma wallpaper frontends.
 
 Run from the repository root.
 

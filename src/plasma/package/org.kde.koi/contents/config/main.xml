@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="Grid" type="Int">
+      <label>Maximum simulation cells along the pond height</label>
+      <default>128</default>
+    </entry>
+    <entry name="Fps" type="Int">
+      <label>Frames per second</label>
+      <default>30</default>
+    </entry>
+    <entry name="Seed" type="UInt">
+      <label>Swim pattern seed; 0 picks a random seed</label>
+      <default>0</default>
+    </entry>
+    <entry name="Cursor" type="Bool">
+      <label>Cursor ripples and curious fish</label>
+      <default>true</default>
+    </entry>
+  </group>
+</kcfg>

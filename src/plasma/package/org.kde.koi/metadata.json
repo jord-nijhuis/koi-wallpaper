@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Jord Nijhuis"
+            }
+        ],
+        "Description": "A live koi pond shared across all outputs",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "org.kde.koi",
+        "License": "GPLv2+",
+        "Name": "Koi Pond",
+        "X-KDE-ParentApp": "org.kde.plasmashell"
+    }
+}

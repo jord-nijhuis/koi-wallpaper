@@ -80,7 +80,10 @@ static double now(void) {
 static int native_size(int logical, int scr_scale) {
     return (logical * scr_scale + SCALE_UNIT / 2) / SCALE_UNIT;
 }
-#include "swim.h"
+#include "koi_core.h"
+enum { FISH = KOI_FISH, BONES = KOI_BONES, PADS = KOI_PADS, WATER = KOI_WATER, STRIDE = KOI_STRIDE };
+static float aspect = 1.f;
+static uint32_t seed;
 
 static const char vertex[] = "#version 300 es\n"
                              "void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);"
@@ -185,39 +188,6 @@ static bool kde_sun_times(float *rise, float *set) {
 
 // The wall clock drives only the palette. Motion uses monotonic time so
 // sleeping, waking and changing time zones cannot advance the fish.
-static void palette(float hour, float rise, float set, float *warmth, float *night) {
-    struct Knot {
-        float h, warmth, night;
-    } k[6] = {
-        {rise - 3.f, 0.f, 1.f},   {rise - .5f, .55f, .12f}, {rise + 1.5f, 0.f, 0.f},
-        {set - 1.5f, 0.f, 0.f},   {set + .3f, 1.f, 0.f},    {set + 2.f, 0.f, 1.f},
-    };
-    for (int i = 0; i < 6; i++)
-        k[i].h = fmodf(k[i].h + 24.f, 24.f);
-    for (int i = 1; i < 6; i++) {
-        struct Knot v = k[i];
-        int j = i - 1;
-        while (j >= 0 && k[j].h > v.h) {
-            k[j + 1] = k[j];
-            j--;
-        }
-        k[j + 1] = v;
-    }
-    for (int i = 0; i < 6; i++) {
-        int next = (i + 1) % 6;
-        float h0 = k[i].h, h1 = k[next].h + (next == 0 ? 24.f : 0.f);
-        float h = hour < h0 ? hour + 24.f : hour;
-        if (h >= h0 && h < h1) {
-            float u = (h - h0) / (h1 - h0);
-            u = u * u * (3 - 2 * u);
-            *warmth = (1 - u) * k[i].warmth + u * k[next].warmth;
-            *night = (1 - u) * k[i].night + u * k[next].night;
-            return;
-        }
-    }
-    *warmth = 0.f;
-    *night = 1.f;
-}
 static void update_lighting(void) {
     static time_t last = (time_t)-1;
     time_t stamp = time(NULL);
@@ -246,8 +216,8 @@ static void update_lighting(void) {
     float hour = local->tm_hour + local->tm_min / 60.f + local->tm_sec / 3600.f;
     float warmth, night;
     // Fixed times are a fallback when KDE's Night Light is unavailable.
-    palette(hour, sun_rise >= 0.f ? sun_rise : 6.5f, sun_set >= 0.f ? sun_set : 17.5f, &warmth,
-            &night);
+    koi_core_palette(hour, sun_rise >= 0.f ? sun_rise : 6.5f, sun_set >= 0.f ? sun_set : 17.5f,
+                     &warmth, &night);
     glUniform2f(lighting_loc, warmth, night);
 }
 
@@ -310,7 +280,7 @@ static void configure_grid(void) {
     cells_h = grid;
     cells_w = (int)ceilf((float)canvas_w / cell_pitch);
     aspect = (float)canvas_w / (float)canvas_h;
-    set_aspect(aspect);
+    koi_core_set_aspect(aspect);
     glUseProgram(sim);
     // Center the unit-square art in the wider rectangular pond.
     glUniform2f(glGetUniformLocation(sim, "origin"), (cells_w - grid) * .5f, 0.f);
@@ -793,12 +763,12 @@ static void poll_cursor(void) {
             }
         }
         float px = xmin + lx / canvas_h, py = ly / canvas_h;
-        pointer.target = (Point){px, py};
-        pointer.active =
-            over_pond && px >= xmin && px <= xmax && py >= 0.f && py <= 1.f ? 1.f : 0.f;
-        if (pointer.ripples != last_ripples) {
-            DBG("cursor ripple at %.3f,%.3f (total %u)\n", px, py, pointer.ripples);
-            last_ripples = pointer.ripples;
+        koi_core_cursor_set(px, py,
+                            over_pond && px >= xmin && px <= xmax && py >= 0.f && py <= 1.f);
+        unsigned ripples = koi_core_cursor_ripples();
+        if (ripples != last_ripples) {
+            DBG("cursor ripple at %.3f,%.3f (total %u)\n", px, py, ripples);
+            last_ripples = ripples;
         }
         return;
     }
@@ -813,7 +783,7 @@ static void poll_cursor(void) {
     int rx, ry, wx, wy;
     unsigned int mask;
     if (!XQueryPointer(x11_display, x11_root, &root, &child, &rx, &ry, &wx, &wy, &mask)) {
-        pointer.active = 0;
+        koi_core_cursor_set(0, 0, 0);
         return;
     }
     int sw = DisplayWidth(x11_display, 0), sh = DisplayHeight(x11_display, 0);
@@ -821,18 +791,18 @@ static void poll_cursor(void) {
         return;
     float cx = (float)rx * canvas_w / sw, cy = (float)ry * canvas_h / sh;
     float px = xmin + cx / canvas_h, py = cy / canvas_h;
-    pointer.target = (Point){px, py};
-    pointer.active = px >= xmin && px <= xmax && py >= 0.f && py <= 1.f ? 1.f : 0.f;
-    if (pointer.ripples != last_ripples) {
-        DBG("cursor ripple at %.3f,%.3f (total %u)\n", px, py, pointer.ripples);
-        last_ripples = pointer.ripples;
+    koi_core_cursor_set(px, py, px >= xmin && px <= xmax && py >= 0.f && py <= 1.f);
+    unsigned ripples = koi_core_cursor_ripples();
+    if (ripples != last_ripples) {
+        DBG("cursor ripple at %.3f,%.3f (total %u)\n", px, py, ripples);
+        last_ripples = ripples;
     }
 #endif
 }
 
 static void start_gpu(void) {
     aspect = (float)canvas_w / (float)canvas_h;
-    set_aspect(aspect);
+    koi_core_set_aspect(aspect);
     ed = eglGetPlatformDisplay(display ? EGL_PLATFORM_WAYLAND_KHR : EGL_PLATFORM_SURFACELESS_MESA,
                                display, NULL);
     if (!eglInitialize(ed, NULL, NULL))
@@ -896,10 +866,12 @@ static void start_gpu(void) {
     lighting_loc = glGetUniformLocation(sim, "lighting");
     joint_loc = glGetUniformLocation(sim, "spine[0]");
     traits_loc = glGetUniformLocation(sim, "traits[0]");
+    KoiFrame initial = koi_core_frame();
+    const float *pads = initial.pads;
     float drawn_pads[PADS][4];
     for (int i = 0; i < PADS; i++) {
-        memcpy(drawn_pads[i], pads[i], sizeof pads[i]);
-        drawn_pads[i][0] = sx(pads[i][0]);
+        memcpy(drawn_pads[i], pads + i * 4, 4 * sizeof(float));
+        drawn_pads[i][0] = .5f + (drawn_pads[i][0] - .5f) * aspect;
     }
     glUniform4fv(glGetUniformLocation(sim, "pads[0]"), PADS, drawn_pads[0]);
     glUniform1i(glGetUniformLocation(sim, "heights"), 4);
@@ -908,7 +880,7 @@ static void start_gpu(void) {
     glActiveTexture(GL_TEXTURE4);
     glGenTextures(1, &water_texture);
     glBindTexture(GL_TEXTURE_2D, water_texture);
-    glTexStorage2D(GL_TEXTURE_2D, 1, GL_R16F, water_x, WATER);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_R16F, initial.water_x, initial.water_height);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -921,12 +893,9 @@ static void start_gpu(void) {
     canvas_loc = glGetUniformLocation(draw, "canvas");
     origin_loc = glGetUniformLocation(draw, "origin");
     pitch_loc = glGetUniformLocation(draw, "pitch");
-    spawn();
-    uint32_t motion_seed = seed;
+    koi_core_init(seed);
     uint32_t noise[256 * 256];
-    for (int i = 0; i < 256 * 256; i++)
-        noise[i] = random32();
-    seed = motion_seed;
+    koi_core_fill_noise(noise, 256 * 256, seed);
     texture(1, 256, 256, noise, true);
     glGenFramebuffers(1, &target);
     configure_grid();
@@ -934,23 +903,20 @@ static void start_gpu(void) {
         die("GPU initialization failed.");
 }
 static void paint(void) {
-    int visitors = 0;
-    for (int i = 0; i < FISH; i++)
-        if (trips[i].active)
-            visitors |= 1 << i;
+    KoiFrame frame = koi_core_frame();
     glUseProgram(sim);
     update_lighting();
-    glUniform1f(t_loc, elapsed);
-    glUniform4fv(joint_loc, FISH * (BONES + 1), joints[0][0]);
-    glUniform4fv(traits_loc, FISH, traits[0]);
+    glUniform1f(t_loc, frame.elapsed);
+    glUniform4fv(joint_loc, FISH * (BONES + 1), frame.joints);
+    glUniform4fv(traits_loc, FISH, frame.traits);
     // Skip the solver's mirrored border on the way to the GPU.
     glActiveTexture(GL_TEXTURE4);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, STRIDE);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, water_x, WATER, GL_RED, GL_FLOAT,
-                    &water[current][1][1]);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, frame.water_stride);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, frame.water_x, frame.water_height, GL_RED, GL_FLOAT,
+                    frame.water_pixels);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    glUniform4fv(dragon_loc, 1, dragon);
-    glUniform1i(visitors_loc, visitors);
+    glUniform4fv(dragon_loc, 1, frame.dragon);
+    glUniform1i(visitors_loc, frame.visitors);
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     glViewport(0, 0, cells_w, cells_h);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -985,9 +951,9 @@ static void paint(void) {
 static void snapshot(const char *path, double seconds) {
     canvas_w = desktop_snapshot ? width : size;
     canvas_h = desktop_snapshot ? height : size;
-    margin = (Point){0, 0};
+    koi_core_set_margin(0, 0);
     start_gpu();
-    advance(seconds);
+    koi_core_advance(seconds);
     paint();
     unsigned char *rgba = malloc((size_t)canvas_w * canvas_h * 4);
     if (!rgba)
@@ -1469,7 +1435,7 @@ static struct wl_egl_window *open_desktop(void) {
     if (!compute_layout() && canvas_h <= 0)
         die("Cannot determine output geometry.");
     aspect = (float)canvas_w / (float)canvas_h;
-    set_aspect(aspect);
+    koi_core_set_aspect(aspect);
     for (int i = 0; i < MAX_OUTPUTS; i++) {
         struct Screen *s = &screens[i];
         if (!s->active)
@@ -1516,7 +1482,7 @@ static void run(struct wl_egl_window *window) {
                     request_frame(&screens[i]);
             // Freeze the simulation while frame callbacks are suspended.
             poll_cursor();
-            advance(fmin(t - last, .10));
+            koi_core_advance(fmin(t - last, .10));
             resize_canvas();
             paint();
             frames++;

@@ -1,73 +1,44 @@
 PREFIX ?= $(HOME)/.local
 BINDIR ?= $(PREFIX)/bin
-PKG_CONFIG ?= pkg-config
-CFLAGS ?= -O3 -Wall -Wextra -Wpedantic
-PKGS := wayland-client wayland-egl egl glesv2 libpng
-DBUS := $(shell $(PKG_CONFIG) --exists dbus-1 && echo dbus-1)
-X11 := $(shell $(PKG_CONFIG) --exists x11 && echo x11)
-PROTOCOLS := $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocols)
-SIM := src/swim.h src/excursion.h src/flight.h src/water.h
-GEN := build/layer build/viewporter build/fractional-scale build/xdg-output
-SOURCES := src/koi.c $(addsuffix .c,$(GEN)) build/xdg.c
-.DEFAULT_GOAL := koi
-.DELETE_ON_ERROR:
-.PHONY: all check test snapshots install uninstall clean
+BUILD_DIR ?= build
+CMAKE ?= cmake
+GENERATOR ?= $(if $(shell command -v ninja 2>/dev/null),Ninja,Unix Makefiles)
+CONFIGURE_ARGS := -S . -B $(BUILD_DIR) -G "$(GENERATOR)" -DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_INSTALL_PREFIX=$(PREFIX)
+ifneq ($(origin CC),default)
+CONFIGURE_ARGS += -DCMAKE_C_COMPILER=$(CC)
+endif
 
-all: koi
+.PHONY: all check test snapshots install uninstall clean plasma
 
-koi: $(SOURCES) $(addsuffix .h,$(GEN)) $(SIM) build/pond.inc build/dots.inc Makefile
-	$(PKG_CONFIG) --print-errors --exists $(PKGS)
-	$(CC) -std=c11 $(CPPFLAGS) $(CFLAGS) $(if $(DBUS),-DHAVE_DBUS=1) $(if $(X11),-DHAVE_X11=1) -Ibuild \
-	    $$($(PKG_CONFIG) --cflags $(PKGS) $(DBUS) $(X11)) \
-	    $(SOURCES) $(LDFLAGS) $$($(PKG_CONFIG) --libs $(PKGS) $(DBUS) $(X11)) -lm $(LDLIBS) -o $@
+all:
+	$(CMAKE) $(CONFIGURE_ARGS)
+	$(CMAKE) --build $(BUILD_DIR)
 
-build:
-	mkdir -p $@
+plasma:
+	$(CMAKE) $(CONFIGURE_ARGS) -DKOI_BUILD_PLASMA=ON
+	$(CMAKE) --build $(BUILD_DIR)
 
-# Keep shaders in the executable even on compilers without C23 #embed.
-build/%.inc: shaders/%.frag Makefile | build
-	od -An -v -tu1 "$<" > "$@.bytes"
-	awk '{ for (i=1; i<=NF; i++) printf "%s,", $$i; print "" }' "$@.bytes" > "$@"
-	$(RM) "$@.bytes"
+test:
+	$(CMAKE) $(CONFIGURE_ARGS)
+	$(CMAKE) --build $(BUILD_DIR) --target test_swim
+	./$(BUILD_DIR)/test_swim
 
-build/layer.c build/layer.h &: protocol/layer.xml | build
-	wayland-scanner client-header $< build/layer.h
-	wayland-scanner private-code $< build/layer.c
+snapshots: all
+	$(CMAKE) --build $(BUILD_DIR) --target snapshots
 
-build/viewporter.c build/viewporter.h &: $(PROTOCOLS)/stable/viewporter/viewporter.xml | build
-	wayland-scanner client-header $< build/viewporter.h
-	wayland-scanner private-code $< build/viewporter.c
+check:
+	$(MAKE) test
+	$(MAKE) snapshots
 
-build/fractional-scale.c build/fractional-scale.h &: $(PROTOCOLS)/staging/fractional-scale/fractional-scale-v1.xml | build
-	wayland-scanner client-header $< build/fractional-scale.h
-	wayland-scanner private-code $< build/fractional-scale.c
-
-build/xdg.c: $(PROTOCOLS)/stable/xdg-shell/xdg-shell.xml | build
-	wayland-scanner private-code $< $@
-
-build/xdg-output.c build/xdg-output.h &: $(PROTOCOLS)/unstable/xdg-output/xdg-output-unstable-v1.xml | build
-	wayland-scanner client-header $< build/xdg-output.h
-	wayland-scanner private-code $< build/xdg-output.c
-
-build/test_swim: tests/test_swim.c $(SIM) Makefile | build
-	$(CC) -std=c11 $(CPPFLAGS) $(CFLAGS) -UNDEBUG -Isrc $< $(LDFLAGS) -lm $(LDLIBS) -o $@
-
-test: build/test_swim
-	./build/test_swim
-
-snapshots: koi | build
-	./koi --seed 72 --size 360 --snapshot build/small.png
-	./koi --seed 72 --size 1080 --seconds 15 --snapshot build/large.png
-	./koi --seed 3 --size 360 --desktop 1024x720 --seconds 13 --snapshot build/outside.png
-	./koi --seed 3 --size 720 --desktop 2560x1440 --seconds 17 --snapshot build/return.png
-
-check: test snapshots
-
-install: koi
-	install -Dm755 koi "$(DESTDIR)$(BINDIR)/koi"
+install: all
+	$(CMAKE) --install $(BUILD_DIR)
 
 uninstall:
-	$(RM) "$(DESTDIR)$(BINDIR)/koi"
+	@if [ -f $(BUILD_DIR)/install_manifest.txt ]; then \
+		xargs -r rm -f < $(BUILD_DIR)/install_manifest.txt; \
+	fi
+	$(RM) $(BINDIR)/koi
 
 clean:
-	$(RM) -r build koi
+	$(RM) -r $(BUILD_DIR) koi

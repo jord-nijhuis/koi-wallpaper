@@ -268,6 +268,15 @@ renderer draws individual strokes at display resolution. See the
 [development guide](docs/development.md) for the code map, rendering details
 and tests.
 
+## Plasma wallpaper plugin
+
+Koi is split into a shared `koi-core` library and two frontends:
+
+- The standalone `koi` executable remains available for non-KDE Wayland compositors, snapshots and CLI use.
+- A Plasma 6 wallpaper package (`org.kde.koi`) renders the pond directly inside Plasma. After `make install`, select **Koi Pond** under **System Settings → Wallpaper**. The plugin follows Plasma's desktop, Activity, Show Desktop and output lifecycle, and only receives pointer interaction while the wallpaper is exposed. Its settings (grid, frame rate, seed and cursor interaction) are available in the wallpaper configuration panel.
+
+Both are built by the CMake project (`make` is a wrapper around CMake). Building the Plasma plugin requires Qt 6 Quick/OpenGL development files; if Qt 6 is unavailable, the standalone executable still builds.
+
 ## Local patch: one full-desktop rectangular pond across all monitors
 
 This checkout widens the pond to fill the entire desktop (no square or black
