@@ -1,4 +1,5 @@
 #pragma once
+#include <QPointer>
 #include <QQuickFramebufferObject>
 #include <QRect>
 
@@ -34,6 +35,7 @@ Q_SIGNALS:
     void cursorEnabledChanged();
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void componentComplete() override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 
@@ -43,4 +45,5 @@ private:
     uint m_seed = 0;
     bool m_cursorEnabled = true;
     QRect m_screenRect;
+    QPointer<QQuickWindow> m_window;
 };

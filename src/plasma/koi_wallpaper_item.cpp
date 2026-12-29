@@ -6,6 +6,9 @@
 #include <QDBusMessage>
 #include <QDateTime>
 #include <QDebug>
+#include <QEvent>
+#include <QHoverEvent>
+#include <QMouseEvent>
 #include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QMutex>
@@ -434,9 +437,14 @@ KoiWallpaperItem::KoiWallpaperItem(QQuickItem *parent) : QQuickFramebufferObject
     setFlag(ItemHasContents, true);
     setMirrorVertically(true);
     connect(this, &QQuickItem::windowChanged, this, [this](QQuickWindow *w) {
-        if (w)
+        if (m_window)
+            m_window->removeEventFilter(this);
+        m_window = w;
+        if (w) {
+            w->installEventFilter(this);
             connect(w, &QQuickWindow::screenChanged, this, &KoiWallpaperItem::refreshScreen,
                     Qt::UniqueConnection);
+        }
         refreshScreen();
     });
     {
@@ -506,6 +514,31 @@ void KoiWallpaperItem::geometryChange(const QRectF &newGeometry, const QRectF &o
 }
 void KoiWallpaperItem::refresh() {
     update();
+}
+bool KoiWallpaperItem::eventFilter(QObject *watched, QEvent *event) {
+    if (watched != m_window)
+        return QQuickFramebufferObject::eventFilter(watched, event);
+    switch (event->type()) {
+    case QEvent::HoverMove:
+    case QEvent::MouseMove: {
+        if (!m_cursorEnabled)
+            break;
+        QPointF pos;
+        if (event->type() == QEvent::HoverMove)
+            pos = static_cast<QHoverEvent *>(event)->position();
+        else
+            pos = static_cast<QMouseEvent *>(event)->position();
+        cursorMove(pos.x(), pos.y());
+        break;
+    }
+    case QEvent::HoverLeave:
+    case QEvent::Leave:
+        cursorLeave();
+        break;
+    default:
+        break;
+    }
+    return QQuickFramebufferObject::eventFilter(watched, event);
 }
 void KoiWallpaperItem::cursorMove(qreal x, qreal y) {
     if (!m_cursorEnabled)
