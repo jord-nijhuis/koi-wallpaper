@@ -61,6 +61,7 @@ typedef struct {
     void (*glUniform2f)(KoiGLint, KoiGLfloat, KoiGLfloat);
     void (*glUniform2fv)(KoiGLint, KoiGLsizei, const KoiGLfloat *);
     void (*glUniform3f)(KoiGLint, KoiGLfloat, KoiGLfloat, KoiGLfloat);
+    void (*glUniform4f)(KoiGLint, KoiGLfloat, KoiGLfloat, KoiGLfloat, KoiGLfloat);
     void (*glUniform4fv)(KoiGLint, KoiGLsizei, const KoiGLfloat *);
     void (*glUseProgram)(KoiGLuint);
     void (*glViewport)(KoiGLint, KoiGLint, KoiGLsizei, KoiGLsizei);
@@ -81,7 +82,8 @@ typedef struct KoiRender KoiRender;
 KoiRender *koi_render_create(const KoiGL *gl, int seed);
 void koi_render_destroy(KoiRender *r);
 const char *koi_render_error(const KoiRender *r);
-bool koi_render_configure(KoiRender *r, int canvas_w, int canvas_h, int grid_cap, float aspect);
+bool koi_render_configure(KoiRender *r, int canvas_w, int canvas_h, int pond_size, int grid_cap,
+                          float aspect, bool square_mode);
 void koi_render_grid(const KoiRender *r, int *cells_w, int *cells_h);
 void koi_render_simulation(KoiRender *r, const KoiFrame *frame, float warmth, float night);
 void koi_render_present(KoiRender *r, const KoiPresent *p);

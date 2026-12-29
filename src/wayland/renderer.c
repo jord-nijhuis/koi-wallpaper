@@ -75,6 +75,7 @@ static void load_gl(void) {
     LOAD_GL(glUniform2f);
     LOAD_GL(glUniform2fv);
     LOAD_GL(glUniform3f);
+    LOAD_GL(glUniform4f);
     LOAD_GL(glUniform4fv);
     LOAD_GL(glUseProgram);
     LOAD_GL(glViewport);
@@ -195,7 +196,7 @@ void koi_renderer_configure_grid(void) {
     koi_core_set_aspect(aspect);
     if (!renderer)
         return;
-    if (!koi_render_configure(renderer, canvas_w, canvas_h, koi_options.grid_cap, aspect))
+    if (!koi_render_configure(renderer, canvas_w, canvas_h, canvas_h, koi_options.grid_cap, aspect, false))
         koi_die(koi_render_error(renderer));
     if (koi_options.stats) {
         int cw = 0, ch = 0;

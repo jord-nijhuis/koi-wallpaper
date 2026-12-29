@@ -51,10 +51,11 @@ The wallpaper configuration panel exposes:
 - **Surround color** — background color around the square (default black)
 
 The pond spans all active outputs with one shared simulation. In square-only
-mode each output gets its own centered square pond over the configured
-surround color. Cursor interaction is active only while the pointer is over
-the exposed desktop or square pond, and Show Desktop (`Meta+D`) leaves the
-pond visible. Lily pads and their lotus blossoms drift slowly across the
+mode each output gets a centered square pond over the configured surround
+color; fish excursions and visiting dragonflies can cross the square edge into
+the surround rather than being clipped to the square. Cursor interaction is
+active only while the pointer is over the exposed desktop or square pond, and
+Show Desktop (`Meta+D`) leaves the pond visible. Lily pads and their lotus blossoms drift slowly across the
 water, leaving and re-entering at the pond edges as new pads drift in, and
 respond subtly to water ripples with damped spring motion; visiting
 dragonflies track their landing pad. Lighting follows KDE's Night Light

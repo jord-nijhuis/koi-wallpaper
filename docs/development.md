@@ -119,9 +119,13 @@ lighting data and (for standalone) PNG readback.
   event filter, because Plasma's desktop containment sits above the wallpaper
   item. This tracks the pointer only while the desktop window is exposed and
   clears state on leave.
-- Square-only mode renders a centered square per output, clears the surround
-  to the configured color, maps pointer coordinates into the square, and
-  reinitializes the simulation when toggled so pond coordinates stay valid.
+- Square-only mode renders a centered square pond on each output over the
+  configured surround color. The simulation grid expands around the square
+  with margin-based room for excursions; `pond.frag` keeps water and plants
+  inside the square while drawing traveling fish and the dragonfly in the
+  surround, and `dots.frag` composites those marks over the background color.
+  Pointer coordinates are mapped inside the square, and toggling the mode
+  reinitializes the simulation so pond coordinates stay valid.
 - KDE Night Light transitions are read via QtDBus on the GUI thread and cached
   for the render thread's lighting uniform.
 - QML config (`contents/config/main.xml` + `config.qml`) exposes grid, fps,

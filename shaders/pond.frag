@@ -16,6 +16,7 @@ uniform int visitors;
 bool traveling(int id){return (visitors & (1<<id))!=0;}
 uniform vec2 origin;
 uniform float aspect;
+uniform float squareMode;
 const float pi=3.14159265;
 // Map a coordinate from the original unit square into the wider pond, and
 // map pond coordinates into the rectangular water heightmap's UV space.
@@ -24,6 +25,7 @@ vec2 waterUV(vec2 p){return vec2((p.x-(.5-.5*aspect))/aspect,p.y);}
 const vec2 lightDir=vec2(-.76,-.65);
 vec3 ink;
 vec4 brush;
+float inkAlpha;
 float t, warm, dusk, light, sunlight, px, sparkle;
 vec2 sun;
 vec4 noise4(vec2 x) { return 2.*texture(field,(x+.5)/256.)-1.; }
@@ -38,6 +40,7 @@ void put(vec3 paint,vec4 shape,float alpha) {
     float angle=brush.z+alpha*(fract(shape.z-brush.z+.5)-.5);
     brush=mix(brush,shape,alpha);
     brush.z=fract(angle);
+    inkAlpha=sat(inkAlpha+(1.-inkAlpha)*alpha);
 }
 void sky(vec2 p) {
     warm=lighting.x;
@@ -314,6 +317,21 @@ void main() {
     px=1./resolution;
     vec2 p=(gl_FragCoord.xy-origin)*px;
     sky(p);
+    if(squareMode>.5) {
+        vec2 beyond=max(abs(p-.5)-.5,vec2(0.));
+        if(any(greaterThan(beyond,vec2(0.)))) {
+            // Outside the square pond only visiting animals cross the surround.
+            ink=vec3(0.);
+            brush=vec4(0.);
+            inkAlpha=0.;
+            for(int i=fishCount-1;i>=0;i--)
+                if(traveling(i)) fish(p,i);
+            dragonfly(p);
+            colors=vec4(ink,inkAlpha);
+            marks=brush;
+            return;
+        }
+    }
     pond(p);
     // Only submerged objects shift beneath the moving surface.
     vec2 halfSize=vec2(.5*aspect,.5);

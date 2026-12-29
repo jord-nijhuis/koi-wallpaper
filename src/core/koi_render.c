@@ -51,9 +51,11 @@ struct KoiRender {
     KoiGL gl;
     KoiGLuint sim, draw, target, layers[2], noise, water_tex, vao;
     KoiGLint t_loc, lighting_loc, joint_loc, traits_loc, dragon_loc, visitors_loc, aspect_loc;
-    KoiGLint pads_loc, lotus_loc, canvas_loc, origin_loc, pitch_loc;
-    int cells_w, cells_h, grid, water_w;
-    float cell_pitch, last_aspect;
+    KoiGLint square_sim_loc, pads_loc, lotus_loc, canvas_loc, origin_loc, pitch_loc;
+    KoiGLint square_draw_loc, pond_rect_loc, background_loc;
+    int cells_w, cells_h, grid, water_w, last_pond_size;
+    float cell_pitch, last_aspect, origin_x, origin_y;
+    bool last_square;
     char error[4096];
 };
 
@@ -134,6 +136,7 @@ KoiRender *koi_render_create(const KoiGL *gl, int seed) {
     r->dragon_loc = r->gl.glGetUniformLocation(r->sim, "dragon");
     r->visitors_loc = r->gl.glGetUniformLocation(r->sim, "visitors");
     r->aspect_loc = r->gl.glGetUniformLocation(r->sim, "aspect");
+    r->square_sim_loc = r->gl.glGetUniformLocation(r->sim, "squareMode");
     r->pads_loc = r->gl.glGetUniformLocation(r->sim, "pads[0]");
     r->lotus_loc = r->gl.glGetUniformLocation(r->sim, "lotusPos[0]");
     r->gl.glUseProgram(r->draw);
@@ -142,6 +145,9 @@ KoiRender *koi_render_create(const KoiGL *gl, int seed) {
     r->canvas_loc = r->gl.glGetUniformLocation(r->draw, "canvas");
     r->origin_loc = r->gl.glGetUniformLocation(r->draw, "origin");
     r->pitch_loc = r->gl.glGetUniformLocation(r->draw, "pitch");
+    r->square_draw_loc = r->gl.glGetUniformLocation(r->draw, "squareMode");
+    r->pond_rect_loc = r->gl.glGetUniformLocation(r->draw, "pondRect");
+    r->background_loc = r->gl.glGetUniformLocation(r->draw, "background");
     r->gl.glGenFramebuffers(1, &r->target);
     uint32_t noise_data[256 * 256];
     koi_core_fill_noise(noise_data, 256 * 256, seed ? (uint32_t)seed : 1u);
@@ -181,26 +187,39 @@ const char *koi_render_error(const KoiRender *r) {
     return r ? r->error : "out of memory";
 }
 
-bool koi_render_configure(KoiRender *r, int canvas_w, int canvas_h, int grid_cap, float aspect) {
+bool koi_render_configure(KoiRender *r, int canvas_w, int canvas_h, int pond_size, int grid_cap,
+                          float aspect, bool square_mode) {
     if (!r || r->error[0])
         return false;
-    int g = canvas_h / 4 < grid_cap ? canvas_h / 4 : grid_cap;
+    int g = pond_size / 4 < grid_cap ? pond_size / 4 : grid_cap;
     if (g < 1)
         g = 1;
-    float cell_pitch = (float)canvas_h / g;
+    float cell_pitch = (float)pond_size / g;
     int cw = (int)ceilf((float)canvas_w / cell_pitch);
-    if (cw == r->cells_w && g == r->cells_h && aspect == r->last_aspect)
+    int ch = (int)ceilf((float)canvas_h / cell_pitch);
+    float ox = (cw - g) * .5f;
+    float oy = square_mode ? (ch - g) * .5f : 0.f;
+    if (cw == r->cells_w && ch == r->cells_h && aspect == r->last_aspect &&
+        square_mode == r->last_square && pond_size == r->last_pond_size)
         return true;
     bool first = r->cells_w == 0;
-    r->cells_h = g;
+    r->cells_h = ch;
     r->cells_w = cw;
     r->grid = g;
     r->cell_pitch = cell_pitch;
     r->last_aspect = aspect;
+    r->last_square = square_mode;
+    r->last_pond_size = pond_size;
+    r->origin_x = ox;
+    r->origin_y = oy;
     r->gl.glUseProgram(r->sim);
-    r->gl.glUniform2f(r->gl.glGetUniformLocation(r->sim, "origin"), (cw - g) * .5f, 0.f);
+    r->gl.glUniform2f(r->gl.glGetUniformLocation(r->sim, "origin"), ox, oy);
     r->gl.glUniform1f(r->gl.glGetUniformLocation(r->sim, "resolution"), (float)g);
     r->gl.glUniform1f(r->aspect_loc, aspect);
+    r->gl.glUniform1f(r->square_sim_loc, square_mode ? 1.f : 0.f);
+    r->gl.glUseProgram(r->draw);
+    r->gl.glUniform1f(r->square_draw_loc, square_mode ? 1.f : 0.f);
+    r->gl.glUniform4f(r->pond_rect_loc, ox, oy, (float)g, (float)g);
     r->gl.glBindFramebuffer(GL_FRAMEBUFFER, r->target);
     if (!first)
         r->gl.glDeleteTextures(2, r->layers);
@@ -213,7 +232,7 @@ bool koi_render_configure(KoiRender *r, int canvas_w, int canvas_h, int grid_cap
         r->gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         r->gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         r->gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        r->gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cw, g, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+        r->gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cw, ch, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                            NULL);
         r->gl.glFramebufferTexture2D(GL_FRAMEBUFFER, attachments[i], GL_TEXTURE_2D, r->layers[i],
                                      0);
@@ -280,6 +299,7 @@ void koi_render_present(KoiRender *r, const KoiPresent *p) {
     }
     r->gl.glViewport(p->vx, p->vy, p->vw, p->vh);
     r->gl.glUseProgram(r->draw);
+    r->gl.glUniform3f(r->background_loc, p->clear_r, p->clear_g, p->clear_b);
     r->gl.glUniform3f(r->canvas_loc, (float)(p->vy + p->vh), (float)p->vx, 0.f);
     r->gl.glUniform2f(r->origin_loc, p->offset_x / r->cell_pitch, p->offset_y / r->cell_pitch);
     r->gl.glUniform2f(r->pitch_loc, (float)p->vw * r->cell_pitch / p->logical_w,

@@ -42,6 +42,7 @@ static QElapsedTimer g_clock;
 static KoiWallpaperItem *g_cursor_source;
 static bool g_square_only;
 static bool g_pending_reset;
+static float g_square_margin_x, g_square_margin_y;
 static float g_sun_rise = -1.f, g_sun_set = -1.f;
 static time_t g_sun_last;
 
@@ -68,6 +69,21 @@ static void update_layout_locked() {
     g_layout = next;
     if (g_engine_started && !g_square_only)
         koi_core_set_aspect(g_layout.aspect);
+}
+
+static void update_square_margin_locked(int square_size) {
+    float mx = 0.f, my = 0.f;
+    const auto screens = QGuiApplication::screens();
+    for (QScreen *screen : screens) {
+        const QRect r = screen->geometry();
+        const int side = qMin(square_size, qMin(r.width(), r.height()));
+        if (side <= 0)
+            continue;
+        mx = fmaxf(mx, (r.width() - side) * .5f / (float)side);
+        my = fmaxf(my, (r.height() - side) * .5f / (float)side);
+    }
+    g_square_margin_x = mx;
+    g_square_margin_y = my;
 }
 
 static QOpenGLFunctions_3_3_Core *GLF = nullptr;
@@ -145,6 +161,9 @@ static void wUniform2fv(KoiGLint a, KoiGLsizei b, const KoiGLfloat *c) {
 static void wUniform3f(KoiGLint a, KoiGLfloat b, KoiGLfloat c, KoiGLfloat d) {
     GLF->glUniform3f(a, b, c, d);
 }
+static void wUniform4f(KoiGLint a, KoiGLfloat b, KoiGLfloat c, KoiGLfloat d, KoiGLfloat e) {
+    GLF->glUniform4f(a, b, c, d, e);
+}
 static void wUniform4fv(KoiGLint a, KoiGLsizei b, const KoiGLfloat *c) {
     GLF->glUniform4fv(a, b, c);
 }
@@ -201,6 +220,7 @@ static void init_gl_table() {
         .glUniform2f = wUniform2f,
         .glUniform2fv = wUniform2fv,
         .glUniform3f = wUniform3f,
+        .glUniform4f = wUniform4f,
         .glUniform4fv = wUniform4fv,
         .glUseProgram = wUseProgram,
         .glViewport = wViewport,
@@ -258,7 +278,8 @@ public:
             g_seed = m_seed ? m_seed : (uint)QRandomGenerator::global()->generate();
             g_square_only = m_square_only;
             koi_core_set_aspect(g_square_only ? 1.f : g_layout.aspect);
-            koi_core_set_margin(0.f, 0.f);
+            koi_core_set_margin(g_square_only ? g_square_margin_x : 0.f,
+                                g_square_only ? g_square_margin_y : 0.f);
             koi_core_init(g_seed);
             g_clock.start();
             g_last_ns = g_clock.nsecsElapsed();
@@ -267,10 +288,13 @@ public:
             g_pending_reset = false;
             g_square_only = m_square_only;
             koi_core_set_aspect(g_square_only ? 1.f : g_layout.aspect);
-            koi_core_set_margin(0.f, 0.f);
+            koi_core_set_margin(g_square_only ? g_square_margin_x : 0.f,
+                                g_square_only ? g_square_margin_y : 0.f);
             koi_core_init(g_seed);
             g_last_ns = g_clock.nsecsElapsed();
         }
+        koi_core_set_margin(m_square_only ? g_square_margin_x : 0.f,
+                            m_square_only ? g_square_margin_y : 0.f);
         m_layout = g_layout;
         m_seed = g_seed;
         const qint64 now = g_clock.nsecsElapsed();
@@ -311,10 +335,12 @@ public:
         const int side_log =
             m_square_only ? qMin(m_square_size, qMin(m_screen_rect.width(), m_screen_rect.height()))
                           : 0;
-        const int sim_w = m_square_only ? side_log : m_layout.w;
-        const int sim_h = m_square_only ? side_log : m_layout.h;
+        const int sim_w = m_square_only ? m_screen_rect.width() : m_layout.w;
+        const int sim_h = m_square_only ? m_screen_rect.height() : m_layout.h;
+        const int pond_size = m_square_only ? side_log : m_layout.h;
         const float sim_aspect = m_square_only ? 1.f : m_layout.aspect;
-        if (!koi_render_configure(m_render, sim_w, sim_h, m_max_grid, sim_aspect)) {
+        if (!koi_render_configure(m_render, sim_w, sim_h, pond_size, m_max_grid, sim_aspect,
+                                  m_square_only)) {
             qWarning("koi: configure failed: %s", koi_render_error(m_render));
             return;
         }
@@ -330,19 +356,12 @@ public:
         present.fw = fw;
         present.fh = fh;
         if (m_square_only) {
-            const float scale_x = (float)fw / (float)m_screen_rect.width();
-            const float scale_y = (float)fh / (float)m_screen_rect.height();
-            int sqw = qRound(side_log * scale_x), sqh = qRound(side_log * scale_y);
-            if (sqw < 1)
-                sqw = 1;
-            if (sqh < 1)
-                sqh = 1;
-            present.vx = (fw - sqw) / 2;
-            present.vy = (fh - sqh) / 2;
-            present.vw = sqw;
-            present.vh = sqh;
-            present.logical_w = (float)side_log;
-            present.logical_h = (float)side_log;
+            present.vx = 0;
+            present.vy = 0;
+            present.vw = fw;
+            present.vh = fh;
+            present.logical_w = (float)m_screen_rect.width();
+            present.logical_h = (float)m_screen_rect.height();
             present.offset_x = 0.f;
             present.offset_y = 0.f;
             present.clear = true;
@@ -482,6 +501,12 @@ void KoiWallpaperItem::setSquareSize(int v) {
     if (v == m_squareSize)
         return;
     m_squareSize = v;
+    {
+        QMutexLocker lock(&g_lock);
+        update_square_margin_locked(v);
+        if (g_engine_started)
+            g_pending_reset = true;
+    }
     emit squareSizeChanged();
     update();
 }
@@ -499,6 +524,7 @@ QRect KoiWallpaperItem::screenRect() const {
 void KoiWallpaperItem::refreshScreen() {
     QMutexLocker lock(&g_lock);
     update_layout_locked();
+    update_square_margin_locked(m_squareSize);
     QScreen *screen = window() && window()->screen() ? window()->screen()
                                                      : QGuiApplication::primaryScreen();
     if (screen) {
